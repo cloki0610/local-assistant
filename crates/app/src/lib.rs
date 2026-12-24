@@ -1,5 +1,6 @@
 mod chat;
 mod commands;
+mod downloads;
 mod models;
 mod state;
 
@@ -13,6 +14,7 @@ pub fn run() {
         .setup(|app| {
             let state = AppState::open(app.path().app_data_dir()?)?;
             app.manage(state);
+            downloads::resume_all(app.handle());
             let handle = app.handle().clone();
             // Loading takes seconds, so the window doesn't wait for it.
             std::thread::spawn(move || models::load_active(&handle));
@@ -22,6 +24,11 @@ pub fn run() {
             commands::catalog_list,
             commands::engine_state,
             commands::model_set_active,
+            commands::downloads_list,
+            commands::download_start,
+            commands::download_pause,
+            commands::download_resume,
+            commands::download_cancel,
             commands::conversations_list,
             commands::messages_list,
             commands::chat_send,

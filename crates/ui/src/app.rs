@@ -4,6 +4,7 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 
 use crate::chat::Chat;
+use crate::download::DownloadScreen;
 use crate::ipc;
 use crate::setup::{Picker, Welcome};
 
@@ -15,6 +16,7 @@ pub enum Screen {
     Starting,
     Welcome,
     Picker,
+    Download,
     Chat,
 }
 
@@ -31,6 +33,10 @@ pub struct Reply {
 pub struct Model {
     pub screen: RwSignal<Screen>,
     pub catalog: RwSignal<Option<Catalog>>,
+    /// Unfinished downloads.
+    pub downloads: RwSignal<Vec<Download>>,
+    /// The model the download screen is about.
+    pub fetching: RwSignal<String>,
     pub engine: RwSignal<EngineState>,
     pub conversations: RwSignal<Vec<ConversationSummary>>,
     /// The open conversation, or `None` for a new one that has no message yet.
@@ -67,6 +73,8 @@ impl Model {
         Self {
             screen: RwSignal::new(Screen::Starting),
             catalog: RwSignal::new(None),
+            downloads: RwSignal::new(Vec::new()),
+            fetching: RwSignal::new(String::new()),
             engine: RwSignal::new(EngineState { status: EngineStatus::Unloaded, error: None }),
             conversations: RwSignal::new(Vec::new()),
             open: RwSignal::new(None),
@@ -97,11 +105,20 @@ impl Model {
             self.error.set(Some(e.error));
         })
         .await;
+        ipc::listen(EVENT_DOWNLOAD, move |d| self.on_download(d)).await;
         // Asked after listening, so a change in between isn't missed.
         self.take(ipc::call("engine_state", &NoArgs {}).await, |s| self.engine.set(s));
         self.refresh_conversations().await;
         self.refresh_catalog().await;
-        self.screen.set(if self.active_model().is_some() { Screen::Chat } else { Screen::Welcome });
+        self.take(ipc::call("downloads_list", &NoArgs {}).await, |d: Vec<Download>| self.downloads.set(d));
+        self.screen.set(if self.active_model().is_some() {
+            Screen::Chat
+        } else if let Some(id) = self.downloads.with_untracked(|d| Some(d.first()?.model_id.clone())) {
+            self.fetching.set(id);
+            Screen::Download
+        } else {
+            Screen::Welcome
+        });
     }
 
     async fn refresh_catalog(self) {
@@ -110,6 +127,61 @@ impl Model {
 
     async fn refresh_conversations(self) {
         self.take(ipc::call("conversations_list", &NoArgs {}).await, |c| self.conversations.set(c));
+    }
+
+    fn on_download(self, d: Download) {
+        let shown = self.screen.get_untracked() == Screen::Download
+            && self.fetching.with_untracked(|id| *id == d.model_id);
+        match d.state {
+            DownloadState::Ready => {
+                // Only the first model goes into use by itself.
+                let first = self.active_model().is_none();
+                spawn_local(async move {
+                    self.refresh_catalog().await;
+                    self.downloads.update(|list| list.retain(|x| x.model_id != d.model_id));
+                    if shown {
+                        self.screen.set(if first { Screen::Chat } else { Screen::Picker });
+                    }
+                });
+            }
+            DownloadState::Cancelled => {
+                if shown {
+                    self.screen.set(Screen::Picker);
+                }
+                self.downloads.update(|list| list.retain(|x| x.model_id != d.model_id));
+            }
+            _ => self.downloads.update(|list| match list.iter_mut().find(|x| x.model_id == d.model_id) {
+                Some(old) => *old = d,
+                None => list.push(d),
+            }),
+        }
+    }
+
+    pub fn download(self, id: &str) -> Option<Download> {
+        self.downloads.with(|list| list.iter().find(|d| d.model_id == id).cloned())
+    }
+
+    pub fn show_download(self, id: String) {
+        self.error.set(None);
+        self.fetching.set(id);
+        self.screen.set(Screen::Download);
+    }
+
+    pub fn start_download(self, id: String) {
+        self.error.set(None);
+        spawn_local(async move {
+            let result = ipc::call::<()>("download_start", &ModelArgs { model_id: &id }).await;
+            self.take(result, |()| self.show_download(id.clone()));
+        });
+    }
+
+    /// Runs `download_pause`, `download_resume` or `download_cancel`.
+    pub fn change_download(self, command: &'static str) {
+        self.error.set(None);
+        let id = self.fetching.get_untracked();
+        spawn_local(async move {
+            self.take(ipc::call::<()>(command, &ModelArgs { model_id: &id }).await, |()| {});
+        });
     }
 
     fn on_token(self, t: TokenEvent) {
@@ -224,6 +296,7 @@ pub fn App() -> impl IntoView {
         Screen::Starting => ().into_any(),
         Screen::Welcome => view! { <Welcome /> }.into_any(),
         Screen::Picker => view! { <Picker /> }.into_any(),
+        Screen::Download => view! { <DownloadScreen /> }.into_any(),
         Screen::Chat => view! { <Chat /> }.into_any(),
     }
 }

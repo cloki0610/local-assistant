@@ -11,9 +11,10 @@ models with [llama.cpp](https://github.com/ggml-org/llama.cpp).
 
 | Crate | What it does |
 | --- | --- |
+| `core-download` | Downloads one file: resume, retry, hash check |
 | `core-engine` | The `LlmEngine` trait, and llama.cpp behind it |
 | `core-models` | Model catalog, license rules, memory limits |
-| `core-store` | SQLite: conversations, settings, installed models |
+| `core-store` | SQLite: conversations, settings, installed models, downloads |
 | `platform` | Memory and CPU facts from the operating system |
 | `api` | Types shared by the app and the UI |
 | `app` | Tauri commands and events |
@@ -29,27 +30,23 @@ You need Rust, [Trunk](https://trunkrs.dev) 0.22, the Tauri CLI 2.13, and
 
 ```sh
 cd crates/app
-tauri dev --features sideload
+tauri dev --features testing
 ```
 
-There is no downloader yet, so put a model in place by hand. With the `sideload`
-feature the app picks up any file named after a catalog entry, for example
-`qwen3-0.6b-q4km.gguf`, from its `models` folder:
+The app downloads models from Hugging Face. Downloads run only while the app is
+open. Unfinished files end in `.part` and carry on where they stopped.
 
-- Linux: `~/.local/share/dev.localassistant.mobile/models/`
-- macOS: `~/Library/Application Support/dev.localassistant.mobile/models/`
-- Android, with a debug build installed and opened once:
+The `testing` feature is for development. Never ship a build with it on. It:
 
-  ```sh
-  adb push qwen3-0.6b-q4km.gguf /data/local/tmp/
-  adb shell run-as dev.localassistant.mobile cp /data/local/tmp/qwen3-0.6b-q4km.gguf models/
-  ```
-
-`sideload` skips the hash check. Don't ship a build with it on.
+- picks up files named after a catalog entry, such as `qwen3-0.6b-q4km.gguf`, from
+  the app's `models` folder, without checking them. On Linux that is
+  `~/.local/share/dev.localassistant.mobile/models/`.
+- reads `HF_ENDPOINT` and `CATALOG`, to download from another server or use another
+  model list.
 
 For Android, install the SDK (platform 37) and NDK 27, set `ANDROID_HOME`, `NDK_HOME`
 and `ANDROID_NDK`, then run
-`tauri android build --apk --debug --target aarch64 --features sideload`.
+`tauri android build --apk --debug --target aarch64 --features testing`.
 
 ## Test
 

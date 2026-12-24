@@ -2,7 +2,7 @@ use api::{AppError, CatalogItem, ConversationSummary, EngineState, Fit, Message,
 use tauri::{AppHandle, State};
 
 use crate::state::{AppState, lock, store_error};
-use crate::{chat, models};
+use crate::{chat, downloads, models};
 
 type Result<T> = std::result::Result<T, AppError>;
 
@@ -45,6 +45,32 @@ pub fn engine_state(state: State<AppState>) -> EngineState {
 #[tauri::command(async)]
 pub fn model_set_active(app: AppHandle, model_id: String) -> Result<()> {
     models::activate(&app, &model_id)
+}
+
+#[tauri::command(async)]
+pub fn downloads_list(app: AppHandle) -> Result<Vec<api::Download>> {
+    downloads::list(&app)
+}
+
+#[tauri::command(async)]
+pub fn download_start(app: AppHandle, model_id: String) -> Result<()> {
+    downloads::start(&app, &model_id)
+}
+
+#[tauri::command(async)]
+pub fn download_pause(app: AppHandle, model_id: String) -> Result<()> {
+    downloads::pause(&app, &model_id)
+}
+
+/// Also tries again after a failure.
+#[tauri::command(async)]
+pub fn download_resume(app: AppHandle, model_id: String) -> Result<()> {
+    downloads::start(&app, &model_id)
+}
+
+#[tauri::command(async)]
+pub fn download_cancel(app: AppHandle, model_id: String) -> Result<()> {
+    downloads::cancel(&app, &model_id)
 }
 
 #[tauri::command(async)]

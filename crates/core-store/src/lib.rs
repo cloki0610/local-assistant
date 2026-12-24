@@ -58,6 +58,47 @@ pub struct InstalledModel {
     pub active: bool,
 }
 
+/// A download that isn't finished. Finished ones become an [`InstalledModel`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Download {
+    pub model_id: String,
+    pub state: DownloadState,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    /// What to tell the user, when failed.
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadState {
+    Queued,
+    Downloading,
+    Waiting,
+    Verifying,
+    Paused,
+    Failed,
+}
+
+impl DownloadState {
+    const ALL: [Self; 6] =
+        [Self::Queued, Self::Downloading, Self::Waiting, Self::Verifying, Self::Paused, Self::Failed];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Downloading => "downloading",
+            Self::Waiting => "waiting",
+            Self::Verifying => "verifying",
+            Self::Paused => "paused",
+            Self::Failed => "failed",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|state| state.as_str() == s)
+    }
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -237,6 +278,49 @@ impl Store {
         found(n, id)
     }
 
+    // Downloads
+
+    /// Unfinished downloads, the one that has waited longest first.
+    pub fn downloads(&self) -> Result<Vec<Download>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT model_id, state, bytes_done, bytes_total, error FROM downloads ORDER BY updated_at, model_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Download {
+                model_id: r.get(0)?,
+                state: DownloadState::parse(&r.get::<_, String>(1)?).unwrap_or(DownloadState::Failed),
+                bytes_done: r.get::<_, i64>(2)? as u64,
+                bytes_total: r.get::<_, i64>(3)? as u64,
+                error: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn save_download(&self, d: &Download) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO downloads (model_id, state, bytes_done, bytes_total, error, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(model_id) DO UPDATE SET state = excluded.state, bytes_done = excluded.bytes_done,
+               bytes_total = excluded.bytes_total, error = excluded.error, updated_at = excluded.updated_at",
+            params![
+                d.model_id,
+                d.state.as_str(),
+                d.bytes_done as i64,
+                d.bytes_total as i64,
+                d.error,
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets a download, if there is one.
+    pub fn remove_download(&self, model_id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM downloads WHERE model_id = ?1", [model_id])?;
+        Ok(())
+    }
+
     pub fn set_active_model(&mut self, id: &str) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("UPDATE models SET active = 0", [])?;
@@ -372,6 +456,24 @@ mod tests {
         let active: Vec<_> =
             s.installed_models().unwrap().into_iter().filter(|m| m.active).map(|m| m.id).collect();
         assert_eq!(active, ["b"]);
+    }
+
+    #[test]
+    fn every_download_state_survives_saving() {
+        let s = Store::open_in_memory().unwrap();
+        for state in DownloadState::ALL {
+            let d = Download {
+                model_id: "a".into(),
+                state,
+                bytes_done: 5,
+                bytes_total: 9,
+                error: Some("e".into()),
+            };
+            s.save_download(&d).unwrap();
+            assert_eq!(s.downloads().unwrap(), [d]);
+        }
+        s.remove_download("a").unwrap();
+        assert!(s.downloads().unwrap().is_empty());
     }
 
     #[test]

@@ -78,7 +78,7 @@ jobs:
         working-directory: crates/app
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64" NDK_HOME="$ANDROID_NDK_HOME" ANDROID_NDK="$ANDROID_NDK_HOME"
-          tauri android build --apk --debug --target aarch64 --features sideload
+          tauri android build --apk --debug --target aarch64 --features testing
       - uses: actions/upload-artifact@v7
         with:
           name: android-test-apk

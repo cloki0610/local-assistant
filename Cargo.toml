@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 api = { path = "crates/api" }
+core-download = { path = "crates/core-download" }
 core-engine = { path = "crates/core-engine" }
 core-models = { path = "crates/core-models" }
 core-store = { path = "crates/core-store" }
@@ -20,6 +21,10 @@ thiserror = "2"
 
 # llama.cpp is unusably slow without optimisation, even while debugging the app.
 [profile.dev.package.llama-cpp-sys-2]
+opt-level = 3
+
+# Checking a 1 GB file would take a minute without this.
+[profile.dev.package.sha2]
 opt-level = 3
 
 [profile.release]

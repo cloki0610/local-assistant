@@ -6,6 +6,7 @@ use core_engine::{CancelToken, EngineError, LlamaCppEngine, LlmEngine};
 use core_models::Catalog;
 use core_store::{Store, StoreError};
 
+use crate::downloads::Downloads;
 use crate::models;
 
 pub struct AppState {
@@ -15,13 +16,14 @@ pub struct AppState {
     pub engine_state: Mutex<EngineState>,
     /// Set while a reply is being written.
     pub generating: Mutex<Option<CancelToken>>,
+    pub downloads: Downloads,
     store: Mutex<Store>,
 }
 
 impl AppState {
     pub fn open(data_dir: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
         std::fs::create_dir_all(data_dir.join("models"))?;
-        let catalog = Catalog::bundled()?;
+        let catalog = load_catalog()?;
         let mut store = Store::open(&data_dir.join("app.db"))?;
         models::reconcile(&mut store, &catalog, &data_dir)?;
         Ok(Self {
@@ -30,6 +32,7 @@ impl AppState {
             engine: RwLock::new(Box::new(LlamaCppEngine::default())),
             engine_state: Mutex::new(EngineState { status: EngineStatus::Unloaded, error: None }),
             generating: Mutex::new(None),
+            downloads: Downloads::default(),
             store: Mutex::new(store),
         })
     }
@@ -37,6 +40,15 @@ impl AppState {
     pub fn store(&self) -> MutexGuard<'_, Store> {
         lock(&self.store)
     }
+}
+
+fn load_catalog() -> Result<Catalog, Box<dyn std::error::Error>> {
+    if cfg!(feature = "testing")
+        && let Some(path) = std::env::var_os("CATALOG")
+    {
+        return Ok(Catalog::parse(&std::fs::read_to_string(path)?)?);
+    }
+    Ok(Catalog::bundled()?)
 }
 
 /// Locks even if another thread panicked while holding it. Nothing here is left

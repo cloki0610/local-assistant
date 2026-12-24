@@ -94,6 +94,26 @@ impl Catalog {
     }
 }
 
+/// Whether a reply from Hugging Face's model API allows a download: an open
+/// license, and no sign-up wall. `None` if the reply can't be read.
+pub fn allows_download(api_reply: &str) -> Option<bool> {
+    #[derive(Deserialize)]
+    struct Reply {
+        /// `false`, or the kind of approval needed.
+        gated: serde_json::Value,
+        #[serde(rename = "cardData", default)]
+        card: Option<Card>,
+    }
+    #[derive(Deserialize)]
+    struct Card {
+        #[serde(default)]
+        license: serde_json::Value,
+    }
+    let reply: Reply = serde_json::from_str(api_reply).ok()?;
+    let license = reply.card.as_ref().and_then(|c| c.license.as_str());
+    Some(reply.gated == false && license.is_some_and(|l| LICENSES.contains(&l)))
+}
+
 /// How well a model file of this size suits a phone with this much memory.
 pub fn fit(size_bytes: u64, ram_bytes: u64) -> Fit {
     match ram_share(size_bytes, ram_bytes) {
@@ -163,6 +183,17 @@ mod tests {
             let result = Catalog::parse(&with(field, value));
             assert!(matches!(result, Err(CatalogError::Rule { .. })), "{field}={value} was accepted");
         }
+    }
+
+    #[test]
+    fn live_check_needs_an_open_license_and_no_gate() {
+        let check = |json: &str| allows_download(json);
+        assert_eq!(check(r#"{"gated":false,"cardData":{"license":"mit"}}"#), Some(true));
+        assert_eq!(check(r#"{"gated":"manual","cardData":{"license":"mit"}}"#), Some(false));
+        assert_eq!(check(r#"{"gated":false,"cardData":{"license":"llama3"}}"#), Some(false));
+        assert_eq!(check(r#"{"gated":false,"cardData":{}}"#), Some(false));
+        assert_eq!(check(r#"{"gated":false}"#), Some(false));
+        assert_eq!(check("<html>Sign in to Wi-Fi</html>"), None);
     }
 
     #[test]

@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub const EVENT_TOKEN: &str = "chat://token";
 pub const EVENT_DONE: &str = "chat://done";
 pub const EVENT_CHAT_ERROR: &str = "chat://error";
+/// Carries a whole [`Download`], on every change of state and at most 4 times a second.
+pub const EVENT_DOWNLOAD: &str = "download://changed";
 pub const EVENT_ENGINE_STATE: &str = "engine://state";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +102,8 @@ pub struct ChatErrorEvent {
 /// The codes in the specification's "Errors and edge cases" table that exist so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ErrorCode {
+    #[serde(rename = "E-STORAGE")]
+    Storage,
     #[serde(rename = "E-LOAD")]
     Load,
     #[serde(rename = "E-OOM")]
@@ -131,4 +135,30 @@ impl AppError {
 pub struct SendReceipt {
     pub conversation_id: String,
     pub message_id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadState {
+    Queued,
+    Downloading,
+    /// The connection was lost.
+    Waiting,
+    Verifying,
+    Paused,
+    Failed,
+    /// Finished. The model is now installed.
+    Ready,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Download {
+    pub model_id: String,
+    pub state: DownloadState,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    /// Zero unless downloading.
+    pub bytes_per_sec: f64,
+    pub error: Option<String>,
 }

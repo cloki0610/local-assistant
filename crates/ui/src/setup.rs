@@ -1,9 +1,11 @@
 //! Welcome and model picker.
 
-use api::{CatalogItem, Fit};
+use api::{CatalogItem, DownloadState, Fit};
 use leptos::prelude::*;
 
 use crate::app::{APP_NAME, Model, Screen};
+use crate::chat::Problem;
+use crate::download::percent;
 use crate::icons::{self, Icon};
 
 pub const DISCLAIMER: &str = "AI answers can be wrong. Check important ones.";
@@ -63,7 +65,10 @@ pub fn Picker() -> impl IntoView {
                     "Your phone has " {ram}
                     " GB of memory. The bar shows how much of it each model fills. Up to the first mark is best, past the second is too much."
                 </p>
-                <p class="notice">"Downloading isn’t built yet. Models already on this phone can be used."</p>
+                <p class="notice">
+                    "For now, downloads use any connection, including mobile data, and need the app open."
+                </p>
+                {move || model.error.get().map(|error| view! { <Problem error /> })}
                 {move || of_fit(false).into_iter().map(|m| view! { <ModelCard item=m /> }).collect_view()}
                 {move || of_fit(true).into_iter().map(|m| view! { <TooLarge item=m /> }).collect_view()}
             </main>
@@ -73,15 +78,12 @@ pub fn Picker() -> impl IntoView {
 
 #[component]
 fn ModelCard(item: CatalogItem) -> impl IntoView {
-    let model = expect_context::<Model>();
     let recommended = item.fit == Fit::Recommended;
     let percent = item.ram_percent;
-    let id = item.id.clone();
-    let button_label = format!("{} {}", if item.installed { "Use" } else { "Download" }, item.name);
     view! {
         <section class="card">
             <div class="row">
-                <h2>{item.name}</h2>
+                <h2>{item.name.clone()}</h2>
                 <span class="badge" class:best=recommended>
                     {recommended.then(|| view! { <Icon path=icons::CHECK size=14 /> })}
                     {if recommended { "Recommended" } else { "OK" }}
@@ -99,16 +101,33 @@ fn ModelCard(item: CatalogItem) -> impl IntoView {
                 {if item.active {
                     view! { <span class="badge">"In use"</span> }.into_any()
                 } else {
-                    view! {
-                        <button class="primary" aria-label=button_label disabled=!item.installed
-                            on:click=move |_| model.use_model(id.clone())>
-                            {if item.installed { "Use" } else { "Download" }}
-                        </button>
-                    }
-                        .into_any()
+                    view! { <CardButton id=item.id name=item.name installed=item.installed /> }.into_any()
                 }}
             </div>
         </section>
+    }
+}
+
+#[component]
+fn CardButton(id: String, name: String, installed: bool) -> impl IntoView {
+    let model = expect_context::<Model>();
+    let key = StoredValue::new(id);
+    let download = Memo::new(move |_| key.with_value(|id| model.download(id)));
+    let label = move || match download.get() {
+        _ if installed => "Use".to_owned(),
+        None => "Download".to_owned(),
+        Some(d) if d.state == DownloadState::Failed => "See problem".to_owned(),
+        Some(d) => format!("{}%", percent(&d)),
+    };
+    let tap = move |_| match download.get_untracked() {
+        _ if installed => model.use_model(key.get_value()),
+        None => model.start_download(key.get_value()),
+        Some(_) => model.show_download(key.get_value()),
+    };
+    view! {
+        <button class="primary" aria-label=move || format!("{}, {name}", label()) on:click=tap>
+            {label}
+        </button>
     }
 }
 

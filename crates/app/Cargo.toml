@@ -11,15 +11,18 @@ name = "app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
-# Picks up model files copied into the models folder by hand, without checking
-# their hash. For testing on a phone before downloads exist. Never ship it.
-sideload = []
+# For test builds only, never ship it:
+# - picks up model files copied into the models folder by hand, without checking them
+# - `CATALOG` replaces the model catalog with another file
+# - `HF_ENDPOINT` replaces https://huggingface.co
+testing = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 api.workspace = true
+core-download.workspace = true
 core-engine.workspace = true
 core-models.workspace = true
 core-store.workspace = true

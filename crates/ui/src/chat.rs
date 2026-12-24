@@ -19,6 +19,9 @@ pub fn Chat() -> impl IntoView {
         if model.reply.with(Option::is_some) {
             return "Writing a reply";
         }
+        if model.active_model().is_none() && model.downloads.with(|d| !d.is_empty()) {
+            return "Getting your model";
+        }
         match model.engine.with(|e| e.status) {
             EngineStatus::Loading => "Loading",
             EngineStatus::Ready => "On this phone",
@@ -123,7 +126,7 @@ fn Bubble(message: Message) -> impl IntoView {
 }
 
 #[component]
-fn Problem(error: AppError) -> impl IntoView {
+pub fn Problem(error: AppError) -> impl IntoView {
     let model = expect_context::<Model>();
     let another_model_helps =
         matches!(error.code, ErrorCode::OutOfMemory | ErrorCode::Load | ErrorCode::NoModel);

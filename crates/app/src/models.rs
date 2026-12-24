@@ -13,7 +13,7 @@ use crate::state::{AppState, engine_error, lock, store_error};
 const LONG_CONTEXT_RAM: u64 = 8_000_000_000;
 
 /// Paths are saved relative to the data folder, because iOS moves the folder on updates.
-fn relative_path(id: &str) -> String {
+pub fn relative_path(id: &str) -> String {
     format!("models/{id}.gguf")
 }
 
@@ -24,7 +24,7 @@ pub fn reconcile(store: &mut Store, catalog: &Catalog, data_dir: &Path) -> Resul
             store.remove_model(&m.id)?;
         }
     }
-    if cfg!(feature = "sideload") {
+    if cfg!(feature = "testing") {
         for m in &catalog.models {
             let file_path = relative_path(&m.id);
             let Ok(file) = std::fs::metadata(data_dir.join(&file_path)) else { continue };

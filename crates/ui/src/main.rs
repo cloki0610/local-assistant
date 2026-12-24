@@ -1,5 +1,6 @@
 mod app;
 mod chat;
+mod download;
 mod icons;
 mod ipc;
 mod markdown;
