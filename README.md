@@ -19,8 +19,8 @@ models with [llama.cpp](https://github.com/ggml-org/llama.cpp).
 | `app` | Tauri commands and events |
 | `ui` | Screens |
 
-`catalog/catalog.json` lists the models. An entry can't be downloaded until its
-`source` is filled in with a checked repository, commit and SHA-256.
+`catalog/catalog.json` lists the models, each pinned to a repository, commit and
+SHA-256 on Hugging Face.
 
 ## Build and run
 
@@ -47,7 +47,8 @@ feature the app picks up any file named after a catalog entry, for example
 
 `sideload` skips the hash check. Don't ship a build with it on.
 
-For Android, run `tauri android init` once, then
+For Android, install the SDK (platform 37) and NDK 27, set `ANDROID_HOME`, `NDK_HOME`
+and `ANDROID_NDK`, then run
 `tauri android build --apk --debug --target aarch64 --features sideload`.
 
 ## Test

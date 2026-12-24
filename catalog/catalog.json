@@ -5,78 +5,113 @@
       "id": "smollm2-360m-q4km",
       "name": "SmolLM2 360M",
       "description": "Fastest, for basic chat",
-      "size_bytes": 300000000,
+      "size_bytes": 270590560,
       "license": "apache-2.0",
       "base_model": "HuggingFaceTB/SmolLM2-360M-Instruct",
       "quant": "Q4_K_M",
       "min_ram_gb": 3,
-      "source": null
+      "source": {
+        "repo": "unsloth/SmolLM2-360M-Instruct-GGUF",
+        "revision": "391ed11137586e383b1be0fab9acf01d282c2e11",
+        "file": "SmolLM2-360M-Instruct-Q4_K_M.gguf",
+        "sha256": "16c7f1667fea34bacad196a57b548effcb37614db4ab5677a20c8c7b823b9e63"
+      }
     },
     {
       "id": "qwen3-0.6b-q4km",
       "name": "Qwen3 0.6B",
       "description": "Quick replies in many languages",
-      "size_bytes": 400000000,
+      "size_bytes": 396705472,
       "license": "apache-2.0",
       "base_model": "Qwen/Qwen3-0.6B",
       "quant": "Q4_K_M",
       "min_ram_gb": 3,
-      "source": null
+      "source": {
+        "repo": "unsloth/Qwen3-0.6B-GGUF",
+        "revision": "50968a4468ef4233ed78cd7c3de230dd1d61a56b",
+        "file": "Qwen3-0.6B-Q4_K_M.gguf",
+        "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a"
+      }
     },
     {
       "id": "smollm2-1.7b-q4km",
       "name": "SmolLM2 1.7B",
       "description": "Everyday chat in English",
-      "size_bytes": 1000000000,
+      "size_bytes": 1055609536,
       "license": "apache-2.0",
       "base_model": "HuggingFaceTB/SmolLM2-1.7B-Instruct",
       "quant": "Q4_K_M",
       "min_ram_gb": 4,
-      "source": null
+      "source": {
+        "repo": "HuggingFaceTB/SmolLM2-1.7B-Instruct-GGUF",
+        "revision": "2d4a76a30b4af41ecd395c35725ac11688d4cfe4",
+        "file": "smollm2-1.7b-instruct-q4_k_m.gguf",
+        "sha256": "decd2598bc2c8ed08c19adc3c8fdd461ee19ed5708679d1c54ef54a5a30d4f33"
+      }
     },
     {
       "id": "qwen3-1.7b-q4km",
       "name": "Qwen3 1.7B",
       "description": "Everyday chat in many languages",
-      "size_bytes": 1100000000,
+      "size_bytes": 1107409472,
       "license": "apache-2.0",
       "base_model": "Qwen/Qwen3-1.7B",
       "quant": "Q4_K_M",
       "min_ram_gb": 4,
-      "source": null
+      "source": {
+        "repo": "unsloth/Qwen3-1.7B-GGUF",
+        "revision": "d7f544eead698dbd1f15126ef60b45a1e1933222",
+        "file": "Qwen3-1.7B-Q4_K_M.gguf",
+        "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
+      }
     },
     {
       "id": "smollm3-3b-q4km",
       "name": "SmolLM3 3B",
       "description": "Better answers, more detail",
-      "size_bytes": 1900000000,
+      "size_bytes": 1915305312,
       "license": "apache-2.0",
       "base_model": "HuggingFaceTB/SmolLM3-3B",
       "quant": "Q4_K_M",
       "min_ram_gb": 6,
-      "source": null
+      "source": {
+        "repo": "ggml-org/SmolLM3-3B-GGUF",
+        "revision": "4965cb60b150737b68a0408c36aeefb65078f894",
+        "file": "SmolLM3-Q4_K_M.gguf",
+        "sha256": "8334b850b7bd46238c16b0c550df2138f0889bf433809008cc17a8b05761863e"
+      }
     },
     {
       "id": "phi-4-mini-q4km",
       "name": "Phi-4 Mini",
       "description": "Reasoning and maths",
-      "size_bytes": 2500000000,
+      "size_bytes": 2491874272,
       "license": "mit",
       "base_model": "microsoft/Phi-4-mini-instruct",
       "quant": "Q4_K_M",
       "min_ram_gb": 8,
-      "source": null
+      "source": {
+        "repo": "unsloth/Phi-4-mini-instruct-GGUF",
+        "revision": "78eb92a46fc37e6b524df991ed9aca9bc6aa7b80",
+        "file": "Phi-4-mini-instruct-Q4_K_M.gguf",
+        "sha256": "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a"
+      }
     },
     {
       "id": "qwen3-4b-q4km",
       "name": "Qwen3 4B",
       "description": "Best quality, for high-end phones",
-      "size_bytes": 2500000000,
+      "size_bytes": 2497280256,
       "license": "apache-2.0",
       "base_model": "Qwen/Qwen3-4B",
       "quant": "Q4_K_M",
       "min_ram_gb": 8,
-      "source": null
+      "source": {
+        "repo": "Qwen/Qwen3-4B-GGUF",
+        "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
+        "file": "Qwen3-4B-Q4_K_M.gguf",
+        "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
+      }
     }
   ]
 }

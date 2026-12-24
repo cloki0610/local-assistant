@@ -140,6 +140,8 @@ mod tests {
     fn bundled_catalog_is_valid_and_has_the_planned_models() {
         let c = Catalog::bundled().unwrap();
         assert_eq!(c.models.len(), 7);
+        assert!(c.models.iter().all(|m| m.source.is_some()), "every model must be pinned");
+        assert_eq!(fit(c.get("qwen3-1.7b-q4km").unwrap().size_bytes, 4 * GB), Fit::Recommended);
         assert!(c.get("qwen3-1.7b-q4km").is_some());
     }
 
