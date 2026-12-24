@@ -1,0 +1,5 @@
+/target
+/crates/ui/dist
+*.gguf
+*.gguf.part
+/crates/app/gen/schemas

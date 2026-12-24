@@ -1,0 +1,5 @@
+[env]
+# Without this, llama-cpp-sys-2 builds for baseline ARMv8.0 and misses the
+# dot-product instructions that Q4_K_M depends on for speed. Phones with a
+# Cortex-A53/A73-era chip (roughly before 2018) can't run the result.
+GGML_CPU_ARM_ARCH = "armv8.2-a+dotprod"

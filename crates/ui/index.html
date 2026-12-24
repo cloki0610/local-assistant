@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Local Assistant</title>
+    <!-- rustc uses these features by default, and iOS 16 supports them all. wasm-opt has to be told. -->
+    <link data-trunk rel="rust" data-wasm-opt="z"
+      data-wasm-opt-params="--enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue" />
+    <link data-trunk rel="css" href="style.css" />
+    <link data-trunk rel="copy-dir" href="fonts" />
+  </head>
+  <body></body>
+</html>

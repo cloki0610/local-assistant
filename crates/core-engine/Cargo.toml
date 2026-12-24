@@ -1,0 +1,18 @@
+[package]
+name = "core-engine"
+description = "Runs a language model behind the LlmEngine trait"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+# ggml's own thread pool replaces OpenMP, and the C++ runtime is linked
+# statically, so the Android app ships no extra shared libraries.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["android-static-stdcxx"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["metal"] }

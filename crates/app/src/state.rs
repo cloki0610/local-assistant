@@ -1,0 +1,69 @@
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
+
+use api::{AppError, EngineState, EngineStatus, ErrorCode};
+use core_engine::{CancelToken, EngineError, LlamaCppEngine, LlmEngine};
+use core_models::Catalog;
+use core_store::{Store, StoreError};
+
+use crate::models;
+
+pub struct AppState {
+    pub data_dir: PathBuf,
+    pub catalog: Catalog,
+    pub engine: RwLock<Box<dyn LlmEngine>>,
+    pub engine_state: Mutex<EngineState>,
+    /// Set while a reply is being written.
+    pub generating: Mutex<Option<CancelToken>>,
+    store: Mutex<Store>,
+}
+
+impl AppState {
+    pub fn open(data_dir: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
+        std::fs::create_dir_all(data_dir.join("models"))?;
+        let catalog = Catalog::bundled()?;
+        let mut store = Store::open(&data_dir.join("app.db"))?;
+        models::reconcile(&mut store, &catalog, &data_dir)?;
+        Ok(Self {
+            data_dir,
+            catalog,
+            engine: RwLock::new(Box::new(LlamaCppEngine::default())),
+            engine_state: Mutex::new(EngineState { status: EngineStatus::Unloaded, error: None }),
+            generating: Mutex::new(None),
+            store: Mutex::new(store),
+        })
+    }
+
+    pub fn store(&self) -> MutexGuard<'_, Store> {
+        lock(&self.store)
+    }
+}
+
+/// Locks even if another thread panicked while holding it. Nothing here is left
+/// half-changed by a panic: the database uses transactions.
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn store_error(e: StoreError) -> AppError {
+    AppError::new(ErrorCode::Internal, e.to_string())
+}
+
+pub fn engine_error(e: EngineError) -> AppError {
+    let (code, message) = match e {
+        EngineError::FileNotFound | EngineError::InvalidModel => {
+            (ErrorCode::Load, "This model file can’t be opened.".to_owned())
+        }
+        EngineError::OutOfMemory => {
+            (ErrorCode::OutOfMemory, "Not enough memory. Try a smaller model.".to_owned())
+        }
+        EngineError::ContextOverflow => {
+            (ErrorCode::Context, "This message is too long for the model.".to_owned())
+        }
+        EngineError::NotLoaded => (ErrorCode::NoModel, "Choose a model first.".to_owned()),
+        EngineError::Internal(detail) => {
+            (ErrorCode::Internal, format!("The model stopped working. {detail}"))
+        }
+    };
+    AppError::new(code, message)
+}

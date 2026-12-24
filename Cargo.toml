@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[workspace.dependencies]
+api = { path = "crates/api" }
+core-engine = { path = "crates/core-engine" }
+core-models = { path = "crates/core-models" }
+core-store = { path = "crates/core-store" }
+platform = { path = "crates/platform" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+# llama.cpp is unusably slow without optimisation, even while debugging the app.
+[profile.dev.package.llama-cpp-sys-2]
+opt-level = 3
+
+[profile.release]
+strip = true
+lto = "thin"

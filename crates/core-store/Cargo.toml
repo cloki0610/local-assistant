@@ -1,0 +1,15 @@
+[package]
+name = "core-store"
+description = "SQLite storage for conversations, settings and installed models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
+thiserror.workspace = true
+uuid = { version = "1", features = ["v7"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,32 @@
+mod chat;
+mod commands;
+mod models;
+mod state;
+
+use tauri::Manager;
+
+use state::AppState;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let state = AppState::open(app.path().app_data_dir()?)?;
+            app.manage(state);
+            let handle = app.handle().clone();
+            // Loading takes seconds, so the window doesn't wait for it.
+            std::thread::spawn(move || models::load_active(&handle));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::catalog_list,
+            commands::engine_state,
+            commands::model_set_active,
+            commands::conversations_list,
+            commands::messages_list,
+            commands::chat_send,
+            commands::chat_stop,
+        ])
+        .run(tauri::generate_context!())
+        .expect("the app failed to start");
+}

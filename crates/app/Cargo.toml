@@ -1,0 +1,27 @@
+[package]
+name = "app"
+description = "Offline AI assistant"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Picks up model files copied into the models folder by hand, without checking
+# their hash. For testing on a phone before downloads exist. Never ship it.
+sideload = []
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+api.workspace = true
+core-engine.workspace = true
+core-models.workspace = true
+core-store.workspace = true
+platform.workspace = true
+tauri = { version = "2", features = [] }

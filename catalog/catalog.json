@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "id": "smollm2-360m-q4km",
+      "name": "SmolLM2 360M",
+      "description": "Fastest, for basic chat",
+      "size_bytes": 300000000,
+      "license": "apache-2.0",
+      "base_model": "HuggingFaceTB/SmolLM2-360M-Instruct",
+      "quant": "Q4_K_M",
+      "min_ram_gb": 3,
+      "source": null
+    },
+    {
+      "id": "qwen3-0.6b-q4km",
+      "name": "Qwen3 0.6B",
+      "description": "Quick replies in many languages",
+      "size_bytes": 400000000,
+      "license": "apache-2.0",
+      "base_model": "Qwen/Qwen3-0.6B",
+      "quant": "Q4_K_M",
+      "min_ram_gb": 3,
+      "source": null
+    },
+    {
+      "id": "smollm2-1.7b-q4km",
+      "name": "SmolLM2 1.7B",
+      "description": "Everyday chat in English",
+      "size_bytes": 1000000000,
+      "license": "apache-2.0",
+      "base_model": "HuggingFaceTB/SmolLM2-1.7B-Instruct",
+      "quant": "Q4_K_M",
+      "min_ram_gb": 4,
+      "source": null
+    },
+    {
+      "id": "qwen3-1.7b-q4km",
+      "name": "Qwen3 1.7B",
+      "description": "Everyday chat in many languages",
+      "size_bytes": 1100000000,
+      "license": "apache-2.0",
+      "base_model": "Qwen/Qwen3-1.7B",
+      "quant": "Q4_K_M",
+      "min_ram_gb": 4,
+      "source": null
+    },
+    {
+      "id": "smollm3-3b-q4km",
+      "name": "SmolLM3 3B",
+      "description": "Better answers, more detail",
+      "size_bytes": 1900000000,
+      "license": "apache-2.0",
+      "base_model": "HuggingFaceTB/SmolLM3-3B",
+      "quant": "Q4_K_M",
+      "min_ram_gb": 6,
+      "source": null
+    },
+    {
+      "id": "phi-4-mini-q4km",
+      "name": "Phi-4 Mini",
+      "description": "Reasoning and maths",
+      "size_bytes": 2500000000,
+      "license": "mit",
+      "base_model": "microsoft/Phi-4-mini-instruct",
+      "quant": "Q4_K_M",
+      "min_ram_gb": 8,
+      "source": null
+    },
+    {
+      "id": "qwen3-4b-q4km",
+      "name": "Qwen3 4B",
+      "description": "Best quality, for high-end phones",
+      "size_bytes": 2500000000,
+      "license": "apache-2.0",
+      "base_model": "Qwen/Qwen3-4B",
+      "quant": "Q4_K_M",
+      "min_ram_gb": 8,
+      "source": null
+    }
+  ]
+}

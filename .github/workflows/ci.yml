@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TRUNK_VERSION: 0.22.3
+  TAURI_CLI_VERSION: 2.13.1
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libclang-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      # The Tauri crate embeds the built UI, so the folder has to exist.
+      - run: mkdir -p crates/ui/dist && touch crates/ui/dist/index.html
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - uses: actions/cache@v6
+        with:
+          path: test-model.gguf
+          key: qwen3-0.6b-q4km-ebfd42b1
+      - name: Fetch the test model
+        run: |
+          sha=ebfd42b196c529c3b692c549585e62cc6e817b5a5aff8375b3724cdfbafa651a
+          if [ ! -f test-model.gguf ]; then
+            token=$(curl -fsS "https://auth.docker.io/token?service=registry.docker.io&scope=repository:ai/qwen3:pull" | jq -r .token)
+            curl -fsSL -H "Authorization: Bearer $token" -o test-model.gguf \
+              "https://registry-1.docker.io/v2/ai/qwen3/blobs/sha256:$sha"
+          fi
+          echo "$sha  test-model.gguf" | sha256sum --check
+      - run: cargo test --workspace
+        env:
+          TEST_MODEL: ${{ github.workspace }}/test-model.gguf
+
+  ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - &trunk
+        name: Install Trunk
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) target=x86_64-unknown-linux-gnu ;;
+            macOS-ARM64) target=aarch64-apple-darwin ;;
+          esac
+          mkdir -p "$HOME/bin"
+          curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-$target.tar.gz" | tar xz -C "$HOME/bin"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - run: trunk build --release
+        working-directory: crates/ui
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ui
+          path: crates/ui/dist
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - *trunk
+      - run: npm install --global "@tauri-apps/cli@$TAURI_CLI_VERSION"
+      - name: Build a test APK
+        working-directory: crates/app
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64" NDK_HOME="$ANDROID_NDK_HOME" ANDROID_NDK="$ANDROID_NDK_HOME"
+          tauri android init --ci
+          tauri android build --apk --debug --target aarch64 --features sideload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-test-apk
+          path: crates/app/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-15
+    needs: ui
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui
+          path: crates/ui/dist
+      # Proves llama.cpp with Metal and the app link for iPhone. An installable
+      # build also needs an Apple developer team to sign it.
+      - run: cargo build --locked --package app --lib --target aarch64-apple-ios
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "16.0"
