@@ -138,7 +138,7 @@ fn save(app: &AppHandle, name: &str, bytes: &[u8]) -> Result<Option<String>, App
     {
         let path = app.path().document_dir().map_err(cant_save)?.join(name);
         std::fs::write(&path, bytes).map_err(cant_save)?;
-        platform::share(&path);
+        let _ = app.run_on_main_thread(move || platform::share(&path));
         Ok(Some(name.to_owned()))
     }
     #[cfg(not(target_os = "ios"))]

@@ -331,5 +331,7 @@ pub struct Download {
     pub bytes_total: u64,
     /// Zero unless downloading.
     pub bytes_per_sec: f64,
+    /// The system carries on with it while the app is closed.
+    pub background: bool,
     pub error: Option<String>,
 }

@@ -28,7 +28,9 @@ pub fn DownloadScreen() -> impl IntoView {
     };
     let speed = move || {
         download.with(|d| {
-            d.as_ref().filter(|d| d.bytes_per_sec > 0.0).map(|d| format!("{:.1} MB/s", d.bytes_per_sec / 1e6))
+            d.as_ref()
+                .filter(|d| d.bytes_per_sec >= 50_000.0)
+                .map(|d| format!("{:.1} MB/s", d.bytes_per_sec / 1e6))
         })
     };
     let note = move || match state() {
@@ -47,6 +49,15 @@ pub fn DownloadScreen() -> impl IntoView {
             .with(|d| d.as_ref().and_then(|d| d.error.clone()))
             .unwrap_or_else(|| "It didn’t work.".into()),
         DownloadState::Ready | DownloadState::Cancelled => String::new(),
+    };
+    let advice = move || {
+        if halted() {
+            "Nothing is lost while it’s paused."
+        } else if download.with(|d| d.as_ref().is_some_and(|d| d.background)) {
+            "You can lock your phone or leave the app. You’ll get a notification when it’s downloaded."
+        } else {
+            "Keep the app open while it downloads. If it’s interrupted, nothing is lost."
+        }
     };
     let checking = move || state() == DownloadState::Verifying;
     view! {
@@ -76,7 +87,7 @@ pub fn DownloadScreen() -> impl IntoView {
                     }}
                 </li>
             </ol>
-            <p class="quiet push">"Keep the app open while it downloads. If it’s interrupted, nothing is lost."</p>
+            <p class="quiet push">{advice}</p>
             <div class="row">
                 <Show
                     when=halted
@@ -123,7 +134,8 @@ fn megabytes(bytes: u64) -> String {
 }
 
 fn time_left(d: &Download) -> String {
-    if d.bytes_per_sec <= 0.0 {
+    // It says nothing yet about how long it will take.
+    if d.bytes_per_sec < 50_000.0 {
         return String::new();
     }
     let minutes = (d.bytes_total - d.bytes_done) as f64 / d.bytes_per_sec / 60.0;
@@ -146,6 +158,7 @@ mod tests {
             bytes_done: done,
             bytes_total: 1_100_000_000,
             bytes_per_sec: speed,
+            background: false,
             error: None,
         }
     }

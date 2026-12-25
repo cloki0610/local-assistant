@@ -3380,7 +3380,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags",
+ "block2",
  "objc2",
+ "objc2-core-location",
  "objc2-foundation",
 ]
 
@@ -3650,7 +3653,14 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "platform"
 version = "0.1.0"
 dependencies = [
+ "block2",
+ "jni",
  "libc",
+ "ndk-context",
+ "objc2",
+ "objc2-foundation",
+ "objc2-ui-kit",
+ "objc2-user-notifications",
 ]
 
 [[package]]

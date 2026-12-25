@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Only chats, notes, agents, skills and settings; models can be downloaded again. -->
+<full-backup-content>
+    <include domain="root" path="app.db" />
+    <include domain="root" path="app.db-wal" />
+</full-backup-content>

@@ -13,6 +13,9 @@ extern "C" {
 
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "event"], js_name = listen, catch)]
     async fn tauri_listen(event: &str, handler: &Closure<dyn FnMut(JsValue)>) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "app"], js_name = onBackButtonPress, catch)]
+    async fn tauri_on_back_button(handler: &Closure<dyn FnMut()>) -> Result<JsValue, JsValue>;
 }
 
 /// Tauri expects argument names in camelCase.
@@ -37,6 +40,23 @@ pub async fn listen<T: DeserializeOwned + 'static>(event: &str, mut handler: imp
     });
     if let Err(e) = tauri_listen(event, &handler).await {
         leptos::logging::error!("can't listen to {event}: {e:?}");
+    }
+    handler.forget();
+}
+
+pub fn on_android() -> bool {
+    let agent = web_sys::window().and_then(|w| w.navigator().user_agent().ok());
+    agent.is_some_and(|a| a.contains("Android"))
+}
+
+/// Takes over the back button for the rest of the app's life. Only Android has one.
+pub async fn on_back_button(handler: impl FnMut() + 'static) {
+    if !on_android() {
+        return;
+    }
+    let handler = Closure::new(handler);
+    if let Err(e) = tauri_on_back_button(&handler).await {
+        leptos::logging::error!("can't use the back button: {e:?}");
     }
     handler.forget();
 }

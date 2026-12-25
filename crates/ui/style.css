@@ -17,6 +17,9 @@
 
 :root {
   color-scheme: light;
+  /* How much of the page the keyboard covers. Set in app.rs. */
+  --keyboard: 0px;
+  --below: max(0px, env(safe-area-inset-bottom) - var(--keyboard));
   --ground: #f2f5f5;
   --surface: #ffffff;
   --ink: #10201f;
@@ -71,8 +74,8 @@ h1 { font-size: 1.1875rem; line-height: 1.25; }
 h2 { font-size: 1.1875rem; line-height: 1.2; }
 
 .screen {
-  height: 100dvh; display: flex; flex-direction: column;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  height: calc(100dvh - var(--keyboard)); display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--below) env(safe-area-inset-left);
 }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -194,7 +197,7 @@ footer { flex: none; padding: 8px 14px 14px; display: flex; flex-direction: colu
 .composer textarea { flex: 1; min-width: 0; min-height: 48px; max-height: 144px; padding: 12px 0; line-height: 24px; outline: none; resize: none; }
 .composer textarea::placeholder { color: var(--quiet); opacity: 1; }
 .composer .icon, .composer .stop { align-self: flex-end; margin-bottom: 2px; }
-.suggestions { display: flex; flex-direction: column; gap: 6px; max-height: 40dvh; overflow-y: auto; }
+.suggestions { display: flex; flex-direction: column; gap: 6px; max-height: calc(40dvh - var(--keyboard) / 2); overflow-y: auto; }
 .send { background: var(--teal); color: var(--on-teal); }
 .send:disabled { background: var(--track); color: var(--quiet); cursor: default; }
 .stop {
@@ -205,8 +208,8 @@ footer { flex: none; padding: 8px 14px 14px; display: flex; flex-direction: colu
 
 .scrim { position: fixed; inset: 0; width: 100%; background: rgba(8, 20, 19, 0.5); }
 .drawer {
-  position: fixed; inset: 0 auto 0 0; width: min(338px, 87vw); display: flex; flex-direction: column; gap: 12px;
-  padding: calc(env(safe-area-inset-top) + 16px) 12px calc(env(safe-area-inset-bottom) + 16px); background: var(--ground);
+  position: fixed; inset: 0 auto var(--keyboard) 0; width: min(338px, 87vw); display: flex; flex-direction: column; gap: 12px;
+  padding: calc(env(safe-area-inset-top) + 16px) 12px calc(var(--below) + 16px); background: var(--ground);
 }
 .drawer h2 { font-size: 1rem; }
 .drawer .heading { min-height: 44px; padding-left: 12px; }
@@ -321,7 +324,7 @@ input[type="range"] { width: 100%; height: 32px; accent-color: var(--teal); }
 
 /* Dialogs */
 dialog {
-  width: calc(100% - 56px); max-width: 420px; max-height: 85dvh; margin: auto; padding: 0; border: 0;
+  width: calc(100% - 56px); max-width: 420px; max-height: calc((100dvh - var(--keyboard)) * 0.85); bottom: var(--keyboard); margin: auto; padding: 0; border: 0;
   border-radius: 26px; background: var(--ground); color: var(--ink); overflow-y: auto;
   box-shadow: inset 0 0 0 1.5px var(--line);
 }
@@ -332,7 +335,7 @@ dialog::backdrop { background: rgba(8, 20, 19, 0.5); }
 dialog h2 { font-size: 1.375rem; line-height: 1.25; }
 dialog .plain { flex: none; }
 dialog.sheet { width: 100%; max-width: none; margin: auto 0 0; border-radius: 26px 26px 0 0; }
-dialog.sheet .inside { padding: 24px 16px calc(env(safe-area-inset-bottom) + 24px); }
+dialog.sheet .inside { padding: 24px 16px calc(var(--below) + 24px); }
 dialog.sheet .label { margin-top: 6px; }
 dialog .stop { justify-content: center; }
 .action { border-radius: 14px; display: flex; align-items: center; gap: 16px; width: 100%; min-height: 52px; padding: 0 12px; text-align: left; font-weight: 600; }
@@ -374,7 +377,7 @@ dialog.sheet h2 { font-size: 1.5rem; }
 .problem :is(.primary, .plain) { flex: none; min-height: 44px; margin-top: 6px; padding: 0 16px; font-size: 1rem; }
 
 .toast {
-  position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 110px); transform: translateX(-50%);
+  position: fixed; left: 50%; bottom: calc(var(--below) + var(--keyboard) + 110px); transform: translateX(-50%);
   width: max-content; max-width: calc(100% - 48px); padding: 12px 18px; border-radius: 22px; overflow-wrap: anywhere;
   background: var(--ink); color: var(--ground); font-size: 1rem; font-weight: 600; pointer-events: none;
 }

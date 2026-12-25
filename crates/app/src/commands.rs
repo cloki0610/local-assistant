@@ -1,6 +1,6 @@
 use api::{
     Agent, AgentFields, AppError, CatalogItem, ConversationSummary, EngineState, ExportFormat, Message, Note,
-    Repo, RepoFile, Role, SendReceipt, Settings, Skill, SkillFields, Tool, ToolCalling,
+    Repo, RepoFile, Role, SendReceipt, Settings, Skill, SkillFields, Theme, Tool, ToolCalling,
 };
 use tauri::{AppHandle, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -338,6 +338,36 @@ pub fn chat_regenerate(app: AppHandle, conversation_id: String) -> Result<SendRe
 #[tauri::command(async)]
 pub fn app_visible(app: AppHandle, visible: bool) {
     models::visible(&app, visible);
+}
+
+/// Goes to the home screen and keeps the app running.
+#[tauri::command(async)]
+pub fn app_hide() {
+    platform::go_home();
+}
+
+/// Fits the parts of the screen that the page doesn't draw to the theme. The
+/// result is whether the page should be dark, where it can't tell by itself.
+#[tauri::command(async)]
+#[cfg_attr(desktop, expect(unused_variables, reason = "only phones have such parts"))]
+pub fn theme_apply(window: tauri::WebviewWindow, theme: Theme) -> Option<bool> {
+    let chosen = match theme {
+        Theme::System => None,
+        Theme::Light => Some(false),
+        Theme::Dark => Some(true),
+    };
+    #[cfg(target_os = "android")]
+    {
+        let dark = chosen.unwrap_or_else(platform::dark);
+        let _ = window.with_webview(move |view| {
+            view.jni_handle().exec(move |env, activity, _| platform::color_bars(env, activity, dark));
+        });
+        return Some(dark);
+    }
+    #[cfg(target_os = "ios")]
+    let _ = window.run_on_main_thread(move || platform::force_dark(chosen));
+    #[cfg(not(target_os = "android"))]
+    None
 }
 
 #[tauri::command]

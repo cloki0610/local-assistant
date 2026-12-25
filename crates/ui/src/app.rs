@@ -2,7 +2,9 @@ use api::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::time::Duration;
+use wasm_bindgen::prelude::*;
 
 use crate::agents::{AgentEditor, Agents, NeedsModel};
 use crate::chat::Chat;
@@ -167,41 +169,18 @@ impl Model {
         self.screen.set(if ready { Screen::Chat } else { Screen::Welcome });
     }
 
-    /// Whether the phone's back button has something to do inside the app.
-    fn can_go_back(self) -> bool {
-        self.drawer.get()
-            || self.dialogs.with(|d| !d.is_empty())
-            || !matches!(self.screen.get(), Screen::Starting | Screen::Welcome | Screen::Chat)
-    }
-
-    /// The phone's back button moves back in the page's history. One entry in
-    /// it stands for "there is something to go back from".
-    fn follow_back_button(self) {
-        let entry = StoredValue::new(false);
-        let add = move || {
-            let history = window().history();
-            if history.is_ok_and(|h| h.push_state_with_url(&wasm_bindgen::JsValue::NULL, "", None).is_ok()) {
-                entry.set_value(true);
-            }
-        };
-        Effect::new(move |_| {
-            if self.can_go_back() && !entry.get_value() {
-                add();
-            }
-        });
-        let _ = window_event_listener(leptos::ev::popstate, move |_| {
-            entry.set_value(false);
-            if let Some(close) = self.dialogs.with_untracked(|d| d.last().copied()) {
-                close.run(());
-            } else if self.drawer.get_untracked() {
-                self.drawer.set(false);
-            } else if untrack(move || self.can_go_back()) {
-                self.back();
-            }
-            if untrack(move || self.can_go_back()) {
-                add();
-            }
-        });
+    /// Android's back button closes what is on top. With nothing left to
+    /// close, the app moves to the background, where a reply can go on.
+    fn on_back_button(self) {
+        if let Some(close) = self.dialogs.with_untracked(|d| d.last().copied()) {
+            close.run(());
+        } else if self.drawer.get_untracked() {
+            self.drawer.set(false);
+        } else if matches!(self.screen.get_untracked(), Screen::Starting | Screen::Welcome | Screen::Chat) {
+            self.run("app_hide", json!({}));
+        } else {
+            self.back();
+        }
     }
 
     pub fn say(self, text: impl Into<String>) {
@@ -280,7 +259,7 @@ impl Model {
         {
             self.show_download(id);
         }
-        self.follow_back_button();
+        ipc::on_back_button(move || self.on_back_button()).await;
         let _ = window_event_listener(leptos::ev::visibilitychange, move |_| {
             let visible = !document().hidden();
             spawn_local(async move {
@@ -799,20 +778,71 @@ impl Model {
         );
     }
 
-    /// Lets the style sheet follow the chosen theme.
+    /// Shows the chosen theme, and keeps up with the phone's own.
     fn follow_theme(self) {
+        let theme = Memo::new(move |_| self.settings.with(|s| s.as_ref().map(|s| s.theme)));
+        let apply = move || {
+            let Some(theme) = theme.get_untracked() else { return };
+            spawn_local(async move {
+                let dark: Option<bool> =
+                    ipc::call("theme_apply", json!({ "theme": theme })).await.unwrap_or_default();
+                let name = match (theme, dark) {
+                    (Theme::Dark, _) | (_, Some(true)) => "dark",
+                    (Theme::Light, _) | (_, Some(false)) => "light",
+                    (Theme::System, None) => "system",
+                };
+                if let Some(root) = document().document_element() {
+                    let _ = root.set_attribute("data-theme", name);
+                }
+            });
+        };
         Effect::new(move |_| {
-            let theme = self.settings.with(|s| s.as_ref().map(|s| s.theme)).unwrap_or_default();
-            let name = match theme {
-                Theme::System => "system",
-                Theme::Light => "light",
-                Theme::Dark => "dark",
-            };
-            if let Some(root) = document().document_element() {
-                let _ = root.set_attribute("data-theme", name);
-            }
+            theme.track();
+            apply();
         });
+        // Android tells the page neither the phone's theme nor that it changed.
+        if ipc::on_android() {
+            set_interval(
+                move || {
+                    if theme.get_untracked() == Some(Theme::System) && !document().hidden() {
+                        apply();
+                    }
+                },
+                Duration::from_secs(2),
+            );
+        }
     }
+}
+
+/// Phones lay the keyboard over the page. This tells the style sheet how much
+/// of the page it covers, so that what is being typed stays in view.
+fn follow_keyboard() {
+    let Some(visible) = window().visual_viewport() else { return };
+    let target = visible.clone();
+    let before = Cell::new(0.0);
+    let update = Closure::<dyn Fn()>::new(move || {
+        // Zooming in also makes the visible part smaller.
+        if (visible.scale() - 1.0).abs() > 0.01 {
+            return;
+        }
+        let page = window().inner_height().ok().and_then(|h| h.as_f64()).unwrap_or_default();
+        let covered = (page - visible.height()).max(0.0).round();
+        let chat = document().query_selector(".messages").ok().flatten();
+        let scrolled = chat.as_ref().map_or(0, |c| c.scroll_top());
+        if let Some(root) = document().document_element() {
+            let style = root.unchecked_ref::<web_sys::HtmlElement>().style();
+            let _ = style.set_property("--keyboard", &format!("{covered}px"));
+        }
+        // Keeps the last lines of the chat above the keyboard.
+        if let Some(chat) = chat {
+            chat.set_scroll_top(scrolled + (covered - before.get()) as i32);
+        }
+        before.set(covered);
+        // The system may have moved the page up before it got smaller.
+        window().scroll_to_with_x_and_y(0.0, 0.0);
+    });
+    let _ = target.add_event_listener_with_callback("resize", update.as_ref().unchecked_ref());
+    update.forget();
 }
 
 #[component]
@@ -820,6 +850,7 @@ pub fn App() -> impl IntoView {
     let model = Model::new();
     provide_context(model);
     model.follow_theme();
+    follow_keyboard();
     spawn_local(model.start());
     let screen = move || match model.screen.get() {
         Screen::Starting => ().into_any(),

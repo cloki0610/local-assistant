@@ -16,6 +16,8 @@ pub const CATALOG_FILE: &str = "catalog.json";
 
 pub struct AppState {
     pub data_dir: PathBuf,
+    /// The `models` folder is in here. The same as `data_dir`, except on Android.
+    pub files_dir: PathBuf,
     catalog: RwLock<Arc<Catalog>>,
     pub engine: RwLock<Engine>,
     pub engine_state: Mutex<EngineState>,
@@ -37,12 +39,17 @@ pub struct Engine {
 
 impl AppState {
     pub fn open(data_dir: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
-        std::fs::create_dir_all(data_dir.join("models"))?;
+        std::fs::create_dir_all(&data_dir)?;
+        let files_dir = platform::files_folder().unwrap_or_else(|| data_dir.clone());
+        std::fs::create_dir_all(files_dir.join("models"))?;
+        #[cfg(target_os = "ios")]
+        platform::exclude_from_backup(&files_dir.join("models"));
         let mut store = Store::open(&data_dir.join("app.db"))?;
         let catalog = with_found(load_catalog(&data_dir)?, &store)?;
-        models::reconcile(&mut store, &catalog, &data_dir)?;
+        models::reconcile(&mut store, &catalog, &files_dir)?;
         Ok(Self {
             data_dir,
+            files_dir,
             catalog: RwLock::new(Arc::new(catalog)),
             engine: RwLock::new(Engine { llm: Box::new(LlamaCppEngine::default()), model_id: None }),
             engine_state: Mutex::new(EngineState { status: EngineStatus::Unloaded, error: None }),

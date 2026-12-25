@@ -17,7 +17,7 @@ models with [llama.cpp](https://github.com/ggml-org/llama.cpp).
 | `core-store` | SQLite: conversations, settings, installed models, downloads |
 | `core-skills` | Built-in tools, and the prompt an agent gives the model |
 | `core-export` | Chats as Markdown, PDF or Excel files |
-| `platform` | Memory and CPU facts from the operating system |
+| `platform` | What only the phone's system can do: background downloads, memory facts, share sheet |
 | `api` | Types shared by the app and the UI |
 | `app` | Tauri commands and events |
 | `ui` | Screens |
@@ -35,14 +35,17 @@ cd crates/app
 tauri dev --features testing
 ```
 
-The app downloads models from Hugging Face. Downloads run only while the app is
-open. Unfinished files end in `.part` and carry on where they stopped.
+The app downloads models from Hugging Face. On phones the system fetches the file, so
+it goes on while the app is closed. Android's service can only fetch a whole file, so
+after a pause the app itself fetches the rest, and has to stay open for that. On a
+computer the app always does it itself. Unfinished files end in `.part`.
 
 The `testing` feature is for development. Never ship a build with it on. It:
 
 - picks up files named after a catalog entry, such as `qwen3-0.6b-q4km.gguf`, from
   the app's `models` folder, without checking them. On Linux that is
-  `~/.local/share/dev.localassistant.mobile/models/`.
+  `~/.local/share/dev.localassistant.mobile/models/`, and on Android
+  `/sdcard/Android/data/dev.localassistant.mobile/files/models/`.
 - saves exported files to the folder in `FILES`, if it is set, instead of asking where.
 - reads `HF_ENDPOINT` and `CATALOG`, to download from another server or use another
   model list.

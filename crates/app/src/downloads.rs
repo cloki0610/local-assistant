@@ -4,19 +4,30 @@
 //! telling the worker to stop, always happen together under [`Downloads`]'s
 //! lock, so a late report from the worker can't undo a pause or a cancel.
 //! Lock order: this lock first, then the store.
+//!
+//! On phones the system fetches the file, so that it goes on while the app is
+//! closed. What it can't finish, the app's own [`Client`] does.
 
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use api::{AppError, EVENT_DOWNLOAD, ErrorCode};
-use core_download::{Client, DownloadError, Event, Outcome, Request, StopToken};
+use core_download::{
+    Client, DownloadError, Event, Outcome, Progress, Request, Speed, StopToken, downloaded, part_path,
+};
 use core_models::{Fit, Model, Source};
 use core_store::{Download, DownloadState, InstalledModel};
+use platform::background::{self, Failure, Job, Status};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::models::{self, relative_path};
+use crate::settings;
 use crate::state::{AppState, lock, store_error};
+
+const GONE: &str = "This model is no longer available.";
+const NO_SPACE: &str = "Not enough space. Free some up, then try again.";
 
 #[derive(Default)]
 pub struct Downloads(Mutex<Worker>);
@@ -40,8 +51,9 @@ impl Worker {
 }
 
 pub fn list(app: &AppHandle) -> Result<Vec<api::Download>, AppError> {
-    let downloads = app.state::<AppState>().store().downloads().map_err(store_error)?;
-    Ok(downloads.into_iter().map(|d| with_speed(d, 0.0)).collect())
+    let state = app.state::<AppState>();
+    let downloads = state.store().downloads().map_err(store_error)?;
+    Ok(downloads.into_iter().map(|d| to_api(&state, d)).collect())
 }
 
 /// Starts, resumes or retries a download.
@@ -102,7 +114,7 @@ pub fn cancel(app: &AppHandle, model_id: &str) -> Result<(), AppError> {
         delete_part(&state, model_id);
     }
     models::forget_found(&state, model_id)?;
-    emit(app, api::Download { state: api::DownloadState::Cancelled, ..with_speed(d, 0.0) });
+    emit(app, api::Download { state: api::DownloadState::Cancelled, ..to_api(&state, d) });
     Ok(())
 }
 
@@ -138,7 +150,8 @@ fn wake(app: &AppHandle, worker: &mut Worker) {
 
 fn work(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let client = Client::default();
+    let handle = app.clone();
+    let client = Client::new(move || !(wifi_only(&handle) && platform::metered()));
     loop {
         let (model, source, stop) = {
             let mut worker = lock(&state.downloads.0);
@@ -151,6 +164,8 @@ fn work(app: &AppHandle) {
                 .and_then(|m| Some((m.clone(), m.source.clone()?)))
             else {
                 worker.running = false;
+                #[cfg(target_os = "ios")]
+                let _ = app.run_on_main_thread(platform::settled);
                 return;
             };
             let stop = StopToken::default();
@@ -171,31 +186,20 @@ fn fetch(
     stop: &StopToken,
 ) -> Result<Outcome, String> {
     let state = app.state::<AppState>();
-    let host = hugging_face();
-    for repo in [&source.repo, &model.base_model] {
-        let reply = client.text(&format!("{host}/api/models/{repo}"));
-        match reply.and_then(|r| core_models::allows_download(&r)) {
-            Some(true) => {}
-            Some(false) => {
-                return Err("This model can’t be downloaded because its license isn’t open.".into());
-            }
-            None if model.found => {
-                return Err(
-                    "Couldn’t check this model’s license. Check your connection and try again.".into()
-                );
-            }
-            // The licenses on our own list were checked when it was made.
-            None => {}
-        }
-    }
     let request = Request {
-        url: format!("{host}/{}/resolve/{}/{}", source.repo, source.revision, source.file),
+        url: address(source),
         dest: dest(&state, &model.id),
         size: model.size_bytes,
         sha256: source.sha256.clone(),
     };
+    let file = system_file(&request.dest);
+    let job = Job { url: &request.url, file: &file, title: &model.name, wifi_only: wifi_only(app) };
+    // One that is already on its way was checked when it started.
+    if background::status(&job) == Status::Unknown {
+        check_licenses(client, model, source)?;
+    }
     let mut saved = None;
-    let result = client.download(&request, stop, &mut |event| {
+    let mut on_event = |event| {
         let _worker = lock(&state.downloads.0);
         if stop.is_stopped() {
             return;
@@ -218,19 +222,119 @@ fn fetch(
                     bytes_done: p.done,
                     bytes_total: p.total,
                     bytes_per_sec: p.bytes_per_sec,
+                    background: in_background(&request.dest),
                     error: None,
                 },
             );
         }
-    });
-    result.map_err(|e| match e {
+    };
+    if background::AVAILABLE {
+        fetch_in_background(app, &request, job, stop, &mut on_event)?;
+    }
+    client.download(&request, stop, &mut on_event).map_err(|e| match e {
         DownloadError::Hash => "The download was damaged. Try again.".into(),
-        DownloadError::Http(_) => "This model is no longer available.".into(),
-        DownloadError::Disk(e) if e.kind() == ErrorKind::StorageFull => {
-            "Not enough space. Free some up, then try again.".into()
-        }
+        DownloadError::Http(_) => GONE.into(),
+        DownloadError::Disk(e) if e.kind() == ErrorKind::StorageFull => NO_SPACE.into(),
         DownloadError::Disk(e) => format!("The file couldn’t be saved. {e}"),
     })
+}
+
+fn address(source: &Source) -> String {
+    format!("{}/{}/resolve/{}/{}", hugging_face(), source.repo, source.revision, source.file)
+}
+
+fn check_licenses(client: &Client, model: &Model, source: &Source) -> Result<(), String> {
+    for repo in [&source.repo, &model.base_model] {
+        let reply = client.text(&format!("{}/api/models/{repo}", hugging_face()));
+        match reply.and_then(|r| core_models::allows_download(&r)) {
+            Some(true) => {}
+            Some(false) => {
+                return Err("This model can’t be downloaded because its license isn’t open.".into());
+            }
+            None if model.found => {
+                return Err(
+                    "Couldn’t check this model’s license. Check your connection and try again.".into()
+                );
+            }
+            // The licenses on our own list were checked when it was made.
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+/// Has the system fetch the file and follows its progress. Returns when the app's
+/// own client can go on with what is there: all of the file, a part, or nothing.
+fn fetch_in_background(
+    app: &AppHandle,
+    request: &Request,
+    mut job: Job,
+    stop: &StopToken,
+    on_event: &mut dyn FnMut(Event),
+) -> Result<(), String> {
+    let part = part_path(&request.dest);
+    // The system can only start from the beginning, or from its own unfinished file.
+    while !stop.is_stopped() && downloaded(&request.dest) == 0 {
+        job.wifi_only = wifi_only(app);
+        if background::status(&job) == Status::Unknown && background::start(&job).is_err() {
+            return Ok(());
+        }
+        let mut speed = Speed::default();
+        let mut before = None;
+        loop {
+            if stop.is_stopped() || wifi_only(app) != job.wifi_only {
+                // The kind of connection can't be changed for a job that has started.
+                background::take_over(&job, &part);
+                break;
+            }
+            match background::status(&job) {
+                Status::Running(done) => {
+                    speed.add(done.saturating_sub(before.unwrap_or(done)));
+                    before = Some(done);
+                    on_event(Event::Progress(Progress {
+                        done,
+                        total: request.size,
+                        bytes_per_sec: speed.bytes_per_sec(),
+                    }));
+                }
+                Status::Waiting(_) => on_event(Event::Waiting),
+                Status::Done => {
+                    return std::fs::rename(job.file, &part)
+                        .map_err(|e| format!("The file couldn’t be saved. {e}"));
+                }
+                Status::Interrupted => {
+                    std::thread::sleep(Duration::from_secs(2));
+                    background::start(&job)?;
+                }
+                Status::Unknown => return Err("Your phone stopped this download. Try again.".into()),
+                Status::Failed(failure) => {
+                    background::forget(&job);
+                    return match failure {
+                        Failure::Space => Err(NO_SPACE.into()),
+                        Failure::Http(401 | 403 | 404 | 410) => Err(GONE.into()),
+                        // Perhaps the app itself has more luck.
+                        Failure::Http(_) | Failure::Other => Ok(()),
+                    };
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+    Ok(())
+}
+
+/// Where the system puts a download. It is moved from there to be checked.
+fn system_file(dest: &Path) -> PathBuf {
+    dest.with_extension("system")
+}
+
+/// Once the app has a part of the file, it has to fetch the rest itself.
+fn in_background(dest: &Path) -> bool {
+    background::AVAILABLE && downloaded(dest) == 0
+}
+
+fn wifi_only(app: &AppHandle) -> bool {
+    settings::get(&app.state::<AppState>()).is_ok_and(|s| s.wifi_only)
 }
 
 fn finish(
@@ -261,6 +365,10 @@ fn finish(
             }
         }
     };
+    #[cfg(target_os = "ios")]
+    if first.is_ok() {
+        platform::notify(&format!("{} is ready", model.name), "Open the app to start chatting.");
+    }
     match first {
         // The first model is loaded straight away, so the user can start chatting.
         Ok(true) => models::load_active(app),
@@ -299,6 +407,7 @@ fn install(app: &AppHandle, model: &Model, source: &Source) -> Result<bool, AppE
             bytes_done: model.size_bytes,
             bytes_total: model.size_bytes,
             bytes_per_sec: 0.0,
+            background: false,
             error: None,
         },
     );
@@ -308,15 +417,15 @@ fn install(app: &AppHandle, model: &Model, source: &Source) -> Result<bool, AppE
 /// Writes the new state down and tells the UI.
 fn save(app: &AppHandle, model: &Model, new: DownloadState, error: Option<String>) -> Result<(), AppError> {
     let state = app.state::<AppState>();
-    let download = Download {
-        model_id: model.id.clone(),
-        state: new,
-        bytes_done: core_download::downloaded(&dest(&state, &model.id)),
-        bytes_total: model.size_bytes,
-        error,
-    };
+    let dest = dest(&state, &model.id);
+    let mut bytes_done = downloaded(&dest);
+    if bytes_done == 0 && background::AVAILABLE {
+        bytes_done = with_job(&state, &model.id, background::bytes);
+    }
+    let download =
+        Download { model_id: model.id.clone(), state: new, bytes_done, bytes_total: model.size_bytes, error };
     state.store().save_download(&download).map_err(store_error)?;
-    emit(app, with_speed(download, 0.0));
+    emit(app, to_api(&state, download));
     Ok(())
 }
 
@@ -331,11 +440,22 @@ fn is_going(state: DownloadState) -> bool {
 }
 
 fn dest(state: &AppState, model_id: &str) -> PathBuf {
-    state.data_dir.join(relative_path(model_id))
+    state.files_dir.join(relative_path(model_id))
+}
+
+/// The job that the system knows this download by.
+fn with_job<T>(state: &AppState, model_id: &str, f: impl FnOnce(&Job) -> T) -> T {
+    let catalog = state.catalog();
+    let source = catalog.get(model_id).and_then(|m| m.source.as_ref());
+    let (url, file) = (source.map_or(String::new(), address), system_file(&dest(state, model_id)));
+    f(&Job { url: &url, file: &file, title: "", wifi_only: false })
 }
 
 fn delete_part(state: &AppState, model_id: &str) {
-    let _ = std::fs::remove_file(core_download::part_path(&dest(state, model_id)));
+    if background::AVAILABLE {
+        with_job(state, model_id, background::forget);
+    }
+    let _ = std::fs::remove_file(part_path(&dest(state, model_id)));
 }
 
 pub fn hugging_face() -> String {
@@ -347,7 +467,8 @@ pub fn hugging_face() -> String {
     "https://huggingface.co".into()
 }
 
-fn with_speed(d: Download, bytes_per_sec: f64) -> api::Download {
+fn to_api(state: &AppState, d: Download) -> api::Download {
+    let background = in_background(&dest(state, &d.model_id));
     api::Download {
         model_id: d.model_id,
         state: match d.state {
@@ -360,7 +481,8 @@ fn with_speed(d: Download, bytes_per_sec: f64) -> api::Download {
         },
         bytes_done: d.bytes_done,
         bytes_total: d.bytes_total,
-        bytes_per_sec,
+        bytes_per_sec: 0.0,
+        background,
         error: d.error,
     }
 }
