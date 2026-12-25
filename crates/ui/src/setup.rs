@@ -146,7 +146,7 @@ fn TooLarge(item: CatalogItem) -> impl IntoView {
     }
 }
 
-fn gigabytes(bytes: u64) -> String {
+pub fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
 }
 

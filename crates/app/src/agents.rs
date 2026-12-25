@@ -1,0 +1,246 @@
+//! What an agent means for a chat: its model, its prompt and its tools.
+
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
+
+use api::{
+    AppError, ConfirmEvent, EVENT_CONFIRM, EVENT_TOOL_CALL, EVENT_TOOL_RESULT, ErrorCode, INSTRUCTION_CHARS,
+    MAX_SKILLS, NAME_CHARS, ToolCallEvent, ToolResultEvent, ToolUse,
+};
+use core_engine::{CancelToken, ToolCall, ToolSpec};
+use core_models::ToolCalling;
+use core_store::{Agent, AgentFields, InstalledModel};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::state::{AppState, lock, store_error};
+
+/// Tool results are cut here so that one can't push the chat out of the model's memory.
+const RESULT_CHARS: usize = 1200;
+
+/// How a chat is answered.
+pub struct Setup {
+    pub model: InstalledModel,
+    pub instructions: String,
+    pub tools: Vec<ToolSpec>,
+}
+
+/// Uses the agent's model if it is on this phone, and the active one otherwise.
+pub fn setup(state: &AppState, agent: Option<&Agent>) -> Result<Setup, AppError> {
+    let store = state.store();
+    let mut installed = store.installed_models().map_err(store_error)?;
+    let wanted = agent.and_then(|a| a.fields.model_id.as_ref());
+    let at = installed
+        .iter()
+        .position(|m| Some(&m.id) == wanted)
+        .or_else(|| installed.iter().position(|m| m.active))
+        .ok_or_else(|| AppError::new(ErrorCode::NoModel, "Choose a model first."))?;
+    let model = installed.swap_remove(at);
+    let Some(Agent { fields, .. }) = agent else {
+        return Ok(Setup { model, instructions: String::new(), tools: Vec::new() });
+    };
+    let skills = store.skills().map_err(store_error)?;
+    let tools = if can_call(state, &model.id) { core_skills::tools(fields, &skills) } else { Vec::new() };
+    Ok(Setup { model, instructions: core_skills::instructions(fields, &skills), tools })
+}
+
+fn can_call(state: &AppState, model_id: &str) -> bool {
+    state.catalog.get(model_id).is_some_and(|m| m.tool_calling != ToolCalling::None)
+}
+
+pub fn prompt_percent(state: &AppState, fields: AgentFields) -> Result<u32, AppError> {
+    let agent = Agent { id: String::new(), fields };
+    let setup = setup(state, Some(&agent))?;
+    let chars = core_engine::system_prompt(&setup.instructions, &setup.tools).chars().count();
+    // About four characters to a token.
+    Ok((chars as u32 / 4) * 100 / crate::models::context_tokens())
+}
+
+/// A tool call as saved with the chat.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    #[serde(flatten)]
+    call: ToolCall,
+    result: String,
+    /// The user's answer, if the tool had to ask.
+    confirmed: Option<bool>,
+    #[serde(default)]
+    failed: bool,
+}
+
+/// Reads a saved call back for the model: the call and its result.
+pub fn for_model(saved: &str) -> Option<(String, String)> {
+    let saved: Saved = serde_json::from_str(saved).ok()?;
+    Some((serde_json::to_string(&saved.call).ok()?, saved.result))
+}
+
+/// Reads a saved call back for the screen.
+pub fn shown(saved: &str) -> Option<ToolUse> {
+    let saved: Saved = serde_json::from_str(saved).ok()?;
+    Some(ToolUse { result: Some(saved.result), failed: saved.failed, ..describe(&saved.call) })
+}
+
+fn describe(call: &ToolCall) -> ToolUse {
+    let (tool, name) = match call.name.as_str() {
+        "calculator" => ("calculator", "Calculator"),
+        "unit_convert" => ("unit_convert", "Unit converter"),
+        "date_time" => ("date_time", "Date and time"),
+        "days_between" => ("date_time", "Days between dates"),
+        "notes_save" => ("notes", "Save a note"),
+        "notes_search" => ("notes", "Search notes"),
+        "notes_read" => ("notes", "Read a note"),
+        "notes_delete" => ("notes", "Delete a note"),
+        "search_chats" => ("search_chats", "Search chats"),
+        other => ("", other),
+    };
+    let plain = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+    let input = match call.args.as_object() {
+        Some(args) if args.len() == 1 => args.values().map(plain).collect(),
+        Some(args) => args.iter().map(|(k, v)| format!("{k}: {}", plain(v))).collect::<Vec<_>>().join("\n"),
+        None => String::new(),
+    };
+    ToolUse { tool: tool.into(), name: name.into(), input, result: None, failed: false }
+}
+
+/// Runs a tool for the reply being written, asking the user first if it changes
+/// their data. Returns what the model should read, or `None` if stopped.
+pub fn run(
+    app: &AppHandle,
+    call: ToolCall,
+    message_id: &str,
+    conversation_id: &str,
+    cancel: &CancelToken,
+) -> Option<String> {
+    let state = app.state::<AppState>();
+    let event = ToolCallEvent { message_id: message_id.to_owned(), tool: describe(&call) };
+    let _ = app.emit(EVENT_TOOL_CALL, event);
+
+    let question = core_skills::question(&call, &state.store());
+    let (confirmed, answer) = match question {
+        Err(problem) => (None, Err(problem)),
+        Ok(None) => (None, core_skills::run(&call, &state.store(), conversation_id)),
+        Ok(Some(question)) => {
+            let allowed = ask(app, &question, message_id, cancel)?;
+            let answer = if allowed {
+                core_skills::run(&call, &state.store(), conversation_id)
+            } else {
+                Err("Cancelled. Nothing was changed.".to_owned())
+            };
+            (Some(allowed), answer)
+        }
+    };
+    let failed = answer.is_err();
+    let result: String = answer.unwrap_or_else(|problem| problem).chars().take(RESULT_CHARS).collect();
+    let saved = Saved { call, result: result.clone(), confirmed, failed };
+    if let Ok(json) = serde_json::to_string(&saved) {
+        let _ = state.store().add_tool_call(message_id, &json);
+    }
+    let event = ToolResultEvent { message_id: message_id.to_owned(), result: result.clone(), failed };
+    let _ = app.emit(EVENT_TOOL_RESULT, event);
+    Some(result)
+}
+
+fn ask(
+    app: &AppHandle,
+    question: &core_skills::Question,
+    message_id: &str,
+    cancel: &CancelToken,
+) -> Option<bool> {
+    let state = app.state::<AppState>();
+    let (answer, answered) = mpsc::channel();
+    // Unique, because a reply only asks one question at a time and answers are used up.
+    let call_id = format!("{message_id}-{:?}", std::time::Instant::now());
+    *lock(&state.question) = Some((call_id.clone(), answer));
+    let _ = app.emit(
+        EVENT_CONFIRM,
+        ConfirmEvent {
+            message_id: message_id.to_owned(),
+            call_id,
+            title: question.title.into(),
+            heading: question.heading.clone(),
+            body: question.body.clone(),
+            yes: question.yes.into(),
+            no: question.no.into(),
+        },
+    );
+    loop {
+        match answered.recv_timeout(Duration::from_millis(200)) {
+            Ok(allowed) => return Some(allowed),
+            Err(RecvTimeoutError::Timeout) if !cancel.is_cancelled() => {}
+            Err(_) => {
+                *lock(&state.question) = None;
+                return None;
+            }
+        }
+    }
+}
+
+/// Checks what the user typed. The editor enforces the same limits.
+pub fn checked(fields: api::AgentFields) -> Result<AgentFields, AppError> {
+    let fields = api::AgentFields { name: fields.name.trim().to_owned(), ..fields };
+    let problem = if fields.name.is_empty() {
+        "Give the agent a name."
+    } else if fields.name.chars().count() > NAME_CHARS {
+        "The name is too long."
+    } else if fields.instructions.chars().count() > INSTRUCTION_CHARS {
+        "The instructions are too long."
+    } else if fields.skills.len() > MAX_SKILLS {
+        "An agent can have up to 5 skills."
+    } else {
+        return Ok(from_api(fields));
+    };
+    Err(AppError::new(ErrorCode::Internal, problem))
+}
+
+pub fn from_api(f: api::AgentFields) -> AgentFields {
+    AgentFields {
+        name: f.name,
+        icon: f.icon,
+        instructions: f.instructions,
+        model_id: f.model_id,
+        skills: f.skills,
+        extra_tools: f.extra_tools,
+    }
+}
+
+pub fn to_api(f: AgentFields) -> api::AgentFields {
+    api::AgentFields {
+        name: f.name,
+        icon: f.icon,
+        instructions: f.instructions,
+        model_id: f.model_id,
+        skills: f.skills,
+        extra_tools: f.extra_tools,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_saved_call_reads_back_for_the_model_and_the_screen() {
+        let call = ToolCall { name: "calculator".into(), args: json!({ "expression": "300 / 4 * 6" }) };
+        let saved =
+            serde_json::to_string(&Saved { call, result: "450".into(), confirmed: None, failed: false })
+                .unwrap();
+        let (for_model, result) = for_model(&saved).unwrap();
+        assert_eq!(for_model, r#"{"name":"calculator","arguments":{"expression":"300 / 4 * 6"}}"#);
+        assert_eq!(result, "450");
+        let shown = shown(&saved).unwrap();
+        assert_eq!((shown.name.as_str(), shown.input.as_str()), ("Calculator", "300 / 4 * 6"));
+    }
+
+    #[test]
+    fn agents_outside_the_limits_are_refused() {
+        let named = |name: &str| api::AgentFields { name: name.into(), ..Default::default() };
+        assert_eq!(checked(named("  Meal planner ")).unwrap().name, "Meal planner");
+        assert!(checked(named("  ")).is_err());
+        assert!(checked(named(&"é".repeat(40))).is_ok());
+        assert!(checked(named(&"é".repeat(41))).is_err());
+        let skills = vec![String::new(); 6];
+        assert!(checked(api::AgentFields { skills, ..named("A") }).is_err());
+    }
+}

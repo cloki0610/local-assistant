@@ -1,13 +1,18 @@
 //! The app's SQLite database. Schema changes are numbered files in
 //! `migrations/`; never edit one that has shipped, add the next number.
 
+mod agents;
+
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
-const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_initial.sql")];
+pub use agents::{Agent, AgentFields, Found, Note, Skill};
+
+const MIGRATIONS: &[&str] =
+    &[include_str!("migrations/0001_initial.sql"), include_str!("migrations/0002_agents.sql")];
 
 const TITLE_CHARS: usize = 40;
 
@@ -27,6 +32,8 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 pub enum Role {
     User,
     Assistant,
+    /// A tool the model used while answering.
+    Tool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +45,8 @@ pub struct Message {
     pub tokens: Option<u32>,
     pub stopped: bool,
     pub created_at: i64,
+    /// JSON, for [`Role::Tool`] only.
+    pub tool_call: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +55,7 @@ pub struct ConversationSummary {
     pub title: String,
     pub last_message: String,
     pub updated_at: i64,
+    pub agent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,20 +133,26 @@ impl Store {
     // Conversations
 
     /// Starts a conversation titled from its first user message.
-    pub fn create_conversation(&self, first_message: &str, model_id: &str) -> Result<String> {
+    pub fn create_conversation(
+        &self,
+        first_message: &str,
+        model_id: &str,
+        agent_id: Option<&str>,
+    ) -> Result<String> {
         let id = new_id();
         let now = now_ms();
         self.conn.execute(
-            "INSERT INTO conversations (id, title, model_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![id, title_from(first_message), model_id, now],
+            "INSERT INTO conversations (id, title, model_id, agent_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+            params![id, title_from(first_message), model_id, agent_id, now],
         )?;
         Ok(id)
     }
 
     pub fn conversations(&self) -> Result<Vec<ConversationSummary>> {
         let mut stmt = self.conn.prepare(
-            "SELECT c.id, c.title, c.updated_at,
-                    COALESCE((SELECT content FROM messages m WHERE m.conversation_id = c.id
+            "SELECT c.id, c.title, c.updated_at, c.agent_id,
+                    COALESCE((SELECT content FROM messages m WHERE m.conversation_id = c.id AND m.role != 'tool'
                               ORDER BY m.created_at DESC, m.id DESC LIMIT 1), '')
              FROM conversations c ORDER BY c.updated_at DESC, c.id DESC",
         )?;
@@ -145,7 +161,8 @@ impl Store {
                 id: r.get(0)?,
                 title: r.get(1)?,
                 updated_at: r.get(2)?,
-                last_message: r.get(3)?,
+                agent_id: r.get(3)?,
+                last_message: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -165,8 +182,8 @@ impl Store {
 
     pub fn messages(&self, conversation_id: &str) -> Result<Vec<Message>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, role, content, model_id, tokens, stopped, created_at
-             FROM messages WHERE conversation_id = ?1 ORDER BY created_at, id",
+            "SELECT id, role, content, model_id, tokens, stopped, created_at, tool_call
+             FROM messages WHERE conversation_id = ?1 ORDER BY created_at, role = 'assistant', id",
         )?;
         let rows = stmt.query_map([conversation_id], message_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -216,6 +233,16 @@ impl Store {
             params![id, content, tokens, stopped],
         )?;
         found(n, id)
+    }
+
+    /// Saves a tool the model used, just before the reply it was used for.
+    pub fn add_tool_call(&self, reply_id: &str, tool_call: &str) -> Result<()> {
+        let n = self.conn.execute(
+            "INSERT INTO messages (id, conversation_id, role, content, created_at, tool_call)
+             SELECT ?2, conversation_id, 'tool', '', created_at, ?3 FROM messages WHERE id = ?1",
+            params![reply_id, new_id(), tool_call],
+        )?;
+        found(n, reply_id)
     }
 
     // Settings
@@ -349,12 +376,17 @@ fn message_from_row(r: &Row) -> rusqlite::Result<Message> {
     let role: String = r.get(1)?;
     Ok(Message {
         id: r.get(0)?,
-        role: if role == "user" { Role::User } else { Role::Assistant },
+        role: match role.as_str() {
+            "user" => Role::User,
+            "tool" => Role::Tool,
+            _ => Role::Assistant,
+        },
         content: r.get(2)?,
         model_id: r.get(3)?,
         tokens: r.get(4)?,
         stopped: r.get(5)?,
         created_at: r.get(6)?,
+        tool_call: r.get(7)?,
     })
 }
 
@@ -394,7 +426,7 @@ mod tests {
     fn data_survives_reopening_and_migrations_run_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.db");
-        let id = Store::open(&path).unwrap().create_conversation("Hello", "m").unwrap();
+        let id = Store::open(&path).unwrap().create_conversation("Hello", "m", None).unwrap();
         let store = Store::open(&path).unwrap();
         assert_eq!(store.conversations().unwrap()[0].id, id);
     }
@@ -416,7 +448,7 @@ mod tests {
     #[test]
     fn a_turn_interrupted_by_a_kill_reads_as_a_stopped_reply() {
         let mut s = Store::open_in_memory().unwrap();
-        let c = s.create_conversation("Hi", "m").unwrap();
+        let c = s.create_conversation("Hi", "m", None).unwrap();
         let (_, reply) = s.begin_turn(&c, "Hi", "m").unwrap();
         s.save_partial_reply(&reply, "Hel").unwrap();
         let m = s.messages(&c).unwrap();
@@ -429,6 +461,40 @@ mod tests {
     }
 
     #[test]
+    fn tool_calls_sit_between_the_question_and_the_reply() {
+        let mut s = Store::open_in_memory().unwrap();
+        let c = s.create_conversation("Hi", "m", None).unwrap();
+        let (_, reply) = s.begin_turn(&c, "Hi", "m").unwrap();
+        s.add_tool_call(&reply, "1").unwrap();
+        s.add_tool_call(&reply, "2").unwrap();
+        s.finish_reply(&reply, "Done", 1, false).unwrap();
+        let calls = s.messages(&c).unwrap().into_iter().map(|m| (m.role, m.tool_call)).collect::<Vec<_>>();
+        let tool = |n: &str| (Role::Tool, Some(n.to_owned()));
+        assert_eq!(calls, [(Role::User, None), tool("1"), tool("2"), (Role::Assistant, None)]);
+        assert_eq!(s.conversations().unwrap()[0].last_message, "Done");
+    }
+
+    #[test]
+    fn updating_the_app_keeps_existing_chats() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute_batch(
+            "INSERT INTO conversations VALUES ('c', 'Old', 'm', 1, 1);
+             INSERT INTO messages VALUES ('u', 'c', 'user', 'Hi', NULL, NULL, 0, 1);
+             INSERT INTO messages VALUES ('a', 'c', 'assistant', 'Hello', 'm', 2, 1, 2);",
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+        migrate(&mut conn).unwrap();
+        let s = Store { conn };
+        let m = s.messages("c").unwrap();
+        assert_eq!((m.len(), m[1].content.as_str(), m[1].tokens, m[1].stopped), (2, "Hello", Some(2), true));
+        s.delete_conversation("c").unwrap();
+        assert!(s.messages("c").unwrap().is_empty());
+    }
+
+    #[test]
     fn begin_turn_on_a_missing_conversation_saves_nothing() {
         let mut s = Store::open_in_memory().unwrap();
         assert!(matches!(s.begin_turn("nope", "Hi", "m"), Err(StoreError::NotFound(_))));
@@ -438,7 +504,7 @@ mod tests {
     #[test]
     fn deleting_a_conversation_deletes_its_messages() {
         let mut s = Store::open_in_memory().unwrap();
-        let c = s.create_conversation("Hi", "m").unwrap();
+        let c = s.create_conversation("Hi", "m", None).unwrap();
         s.begin_turn(&c, "Hi", "m").unwrap();
         s.delete_conversation(&c).unwrap();
         assert!(s.messages(&c).unwrap().is_empty());

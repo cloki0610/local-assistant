@@ -53,7 +53,7 @@ pub fn load_active(app: &AppHandle) {
         && let Some(active) = models.into_iter().find(|m| m.active)
     {
         // The UI hears about a failure through the engine state.
-        let _ = load(app, &active);
+        let _ = ensure_loaded(app, &active);
     }
 }
 
@@ -70,23 +70,35 @@ pub fn activate(app: &AppHandle, id: &str) -> Result<(), AppError> {
     if let Some(cancel) = &*lock(&state.generating) {
         cancel.cancel();
     }
-    load(app, &model)?;
+    ensure_loaded(app, &model)?;
     state.store().set_active_model(id).map_err(store_error)
 }
 
-fn load(app: &AppHandle, model: &InstalledModel) -> Result<(), AppError> {
-    let state = app.state::<AppState>();
+/// How much the model can keep in mind, in tokens.
+pub fn context_tokens() -> u32 {
     let ram = core_models::advertised_ram(platform::total_memory());
+    if ram >= LONG_CONTEXT_RAM { 4096 } else { 2048 }
+}
+
+/// Loads a model unless it is the one already loaded. The active model and an
+/// agent's model can differ, and a phone only has room for one at a time.
+pub fn ensure_loaded(app: &AppHandle, model: &InstalledModel) -> Result<(), AppError> {
+    let state = app.state::<AppState>();
     let opts = LoadOptions {
-        n_ctx: if ram >= LONG_CONTEXT_RAM { 4096 } else { 2048 },
+        n_ctx: context_tokens(),
         n_threads: platform::generation_threads(),
         use_gpu: platform::has_gpu(),
     };
     // Taking the lock first keeps the reported state in step when two loads race.
     let mut engine = state.engine.write().unwrap_or_else(PoisonError::into_inner);
+    if engine.model_id.as_ref() == Some(&model.id) {
+        return Ok(());
+    }
+    engine.model_id = None;
     set_state(app, EngineStatus::Loading, None);
-    match engine.load(&state.data_dir.join(&model.file_path), opts) {
+    match engine.llm.load(&state.data_dir.join(&model.file_path), opts) {
         Ok(_) => {
+            engine.model_id = Some(model.id.clone());
             set_state(app, EngineStatus::Ready, None);
             Ok(())
         }

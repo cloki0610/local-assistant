@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 pub const EVENT_TOKEN: &str = "chat://token";
 pub const EVENT_DONE: &str = "chat://done";
 pub const EVENT_CHAT_ERROR: &str = "chat://error";
+/// The model started using a tool. Carries a [`ToolCallEvent`].
+pub const EVENT_TOOL_CALL: &str = "chat://tool_call";
+pub const EVENT_TOOL_RESULT: &str = "chat://tool_result";
+/// A tool waits for the user's yes or no, given with `tool_confirm`.
+pub const EVENT_CONFIRM: &str = "chat://confirm_request";
 /// Carries a whole [`Download`], on every change of state and at most 4 times a second.
 pub const EVENT_DOWNLOAD: &str = "download://changed";
 pub const EVENT_ENGINE_STATE: &str = "engine://state";
@@ -31,6 +36,16 @@ pub struct CatalogItem {
     pub ram_percent: f32,
     pub installed: bool,
     pub active: bool,
+    pub tool_calling: ToolCalling,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolCalling {
+    Native,
+    /// One simple call at a time.
+    Basic,
+    None,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -44,6 +59,7 @@ pub struct Catalog {
 pub enum Role {
     User,
     Assistant,
+    Tool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,6 +69,81 @@ pub struct Message {
     pub content: String,
     pub stopped: bool,
     pub created_at: i64,
+    /// For [`Role::Tool`] only.
+    pub tool: Option<ToolUse>,
+}
+
+/// A tool the model used, as shown to the user.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolUse {
+    /// Id of the [`Tool`] it belongs to.
+    pub tool: String,
+    pub name: String,
+    pub input: String,
+    /// `None` while it runs.
+    pub result: Option<String>,
+    /// It didn't work, or the user refused it.
+    pub failed: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolCallEvent {
+    pub message_id: String,
+    pub tool: ToolUse,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolResultEvent {
+    pub message_id: String,
+    pub result: String,
+    pub failed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ConfirmEvent {
+    pub message_id: String,
+    pub call_id: String,
+    pub title: String,
+    pub heading: String,
+    pub body: String,
+    pub yes: String,
+    pub no: String,
+}
+
+pub const NAME_CHARS: usize = 40;
+pub const INSTRUCTION_CHARS: usize = 4000;
+pub const MAX_SKILLS: usize = 5;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgentFields {
+    pub name: String,
+    pub icon: String,
+    pub instructions: String,
+    /// `None` uses whichever model is active.
+    pub model_id: Option<String>,
+    pub skills: Vec<String>,
+    pub extra_tools: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Agent {
+    pub id: String,
+    pub fields: AgentFields,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Skill {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// Ids of [`Tool`]s.
+    pub tools: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tool {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,6 +152,7 @@ pub struct ConversationSummary {
     pub title: String,
     pub last_message: String,
     pub updated_at: i64,
+    pub agent_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

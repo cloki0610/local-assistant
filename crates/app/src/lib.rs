@@ -1,3 +1,4 @@
+mod agents;
 mod chat;
 mod commands;
 mod downloads;
@@ -29,6 +30,14 @@ pub fn run() {
             commands::download_pause,
             commands::download_resume,
             commands::download_cancel,
+            commands::agents_list,
+            commands::agent_create,
+            commands::agent_update,
+            commands::agent_delete,
+            commands::agent_prompt_percent,
+            commands::skills_list,
+            commands::tools_list,
+            commands::tool_confirm,
             commands::conversations_list,
             commands::messages_list,
             commands::chat_send,

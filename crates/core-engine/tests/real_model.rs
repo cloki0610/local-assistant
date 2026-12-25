@@ -104,3 +104,38 @@ fn bad_files_are_reported() {
     let result = e.generate(&[user("hi")], exact(1), CancelToken::default(), &mut |_| {});
     assert_eq!(result, Err(EngineError::NotLoaded));
 }
+
+fn calculator() -> Vec<ToolSpec> {
+    let expression =
+        Param { name: "expression", description: "For example 12 * (3 + 4)", kind: ParamKind::Text };
+    vec![
+        ToolSpec { name: "calculator", description: "Works out a sum.", params: vec![expression] },
+        ToolSpec { name: "date_time", description: "The current date and time.", params: vec![] },
+    ]
+}
+
+#[test]
+fn calls_a_tool_and_uses_its_result() {
+    let Some((_guard, e)) = engine() else { return };
+    let p = GenParams { tools: calculator(), ..exact(200) };
+    let mut chat = vec![user("What is 48 times 217? Use the calculator.")];
+    let (text, stats) = ask(&e, &chat, p.clone());
+    eprintln!("{text:?}\n{stats:?}");
+    assert!(!text.contains('<'), "{text}");
+    let call = stats.tool_call.expect("no tool call");
+    assert_eq!(call.name, "calculator");
+    assert!(call.args["expression"].as_str().unwrap().contains("217"), "{call:?}");
+
+    chat.push(ChatMessage { role: Role::ToolCall, content: serde_json::to_string(&call).unwrap() });
+    chat.push(ChatMessage { role: Role::ToolResult, content: "10416".into() });
+    let (text, stats) = ask(&e, &chat, p.clone());
+    eprintln!("{text:?}\n{stats:?}");
+    assert!(text.replace(',', "").contains("10416"), "{text}");
+
+    // Told to answer in words, it must not call again.
+    chat[2].content.push_str("\n(No more tool calls. Answer now.)");
+    let (text, stats) = ask(&e, &chat, GenParams { may_call: false, ..p });
+    eprintln!("{text:?}");
+    assert_eq!(stats.tool_call, None);
+    assert!(text.replace(',', "").contains("10416") && !text.contains('<'), "{text}");
+}

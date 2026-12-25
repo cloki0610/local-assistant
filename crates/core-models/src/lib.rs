@@ -35,8 +35,21 @@ pub struct Model {
     pub base_model: String,
     pub quant: String,
     pub min_ram_gb: u32,
+    #[serde(default)]
+    pub tool_calling: ToolCalling,
     /// Where to download the file. Absent until the exact file has been checked and pinned.
     pub source: Option<Source>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolCalling {
+    Native,
+    /// One simple call at a time.
+    Basic,
+    /// Can't, or hasn't been tried yet.
+    #[default]
+    None,
 }
 
 #[derive(Clone, Debug, Deserialize)]

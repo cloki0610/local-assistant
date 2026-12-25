@@ -5,15 +5,23 @@ use api::{
     AppError, ChatErrorEvent, DoneEvent, EVENT_CHAT_ERROR, EVENT_DONE, EVENT_TOKEN, ErrorCode, SendReceipt,
     TokenEvent,
 };
-use core_engine::{CancelToken, ChatMessage, GenParams, Role};
+use core_engine::{CancelToken, ChatMessage, GenParams, GenStats, Role};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::agents::{self, Setup};
+use crate::models;
 use crate::state::{AppState, engine_error, lock, store_error};
 
 const EMIT_EVERY: Duration = Duration::from_millis(50);
 const SAVE_EVERY: Duration = Duration::from_secs(1);
 
-pub fn send(app: &AppHandle, conversation_id: Option<String>, text: &str) -> Result<SendReceipt, AppError> {
+/// Starts a new conversation if there is none yet, with the given agent.
+pub fn send(
+    app: &AppHandle,
+    conversation_id: Option<String>,
+    agent_id: Option<String>,
+    text: &str,
+) -> Result<SendReceipt, AppError> {
     let state = app.state::<AppState>();
     let text = text.trim();
     if text.is_empty() {
@@ -21,87 +29,173 @@ pub fn send(app: &AppHandle, conversation_id: Option<String>, text: &str) -> Res
     }
     let slot = Slot::claim(app)?;
 
+    let agent = match (&conversation_id, agent_id) {
+        (Some(id), _) => state.store().conversation_agent(id).map_err(store_error)?,
+        (None, Some(id)) => state.store().agents().map_err(store_error)?.into_iter().find(|a| a.id == id),
+        (None, None) => None,
+    };
+    let setup = agents::setup(&state, agent.as_ref())?;
+
     let (history, receipt) = {
         let mut store = state.store();
-        let model = store
-            .installed_models()
-            .map_err(store_error)?
-            .into_iter()
-            .find(|m| m.active)
-            .ok_or_else(|| AppError::new(ErrorCode::NoModel, "Choose a model first."))?;
         let conversation_id = match conversation_id {
             Some(id) => id,
-            None => store.create_conversation(text, &model.id).map_err(store_error)?,
+            None => store
+                .create_conversation(text, &setup.model.id, agent.as_ref().map(|a| a.id.as_str()))
+                .map_err(store_error)?,
         };
-        let (_, message_id) = store.begin_turn(&conversation_id, text, &model.id).map_err(store_error)?;
+        let (_, message_id) =
+            store.begin_turn(&conversation_id, text, &setup.model.id).map_err(store_error)?;
         let history = store.messages(&conversation_id).map_err(store_error)?;
         (history, SendReceipt { conversation_id, message_id })
     };
-    let messages = history
-        .into_iter()
-        // Leaves out the reply about to be written, and any that failed before the first word.
-        .filter(|m| !m.content.is_empty())
-        .map(|m| ChatMessage {
-            role: match m.role {
-                core_store::Role::User => Role::User,
-                core_store::Role::Assistant => Role::Assistant,
-            },
-            content: m.content,
-        })
-        .collect::<Vec<_>>();
+    let messages = for_model(history, !setup.tools.is_empty());
 
     let app = app.clone();
-    let message_id = receipt.message_id.clone();
-    std::thread::spawn(move || write_reply(&app, slot, &message_id, &messages));
+    let ids = receipt.clone();
+    std::thread::spawn(move || Reply::new(&app, slot, ids).write(setup, messages));
     Ok(receipt)
 }
 
-fn write_reply(app: &AppHandle, slot: Slot, message_id: &str, messages: &[ChatMessage]) {
-    let state = app.state::<AppState>();
-    let mut reply = String::new();
-    let mut emitted = 0;
-    let (mut last_emit, mut last_save) = (Instant::now(), Instant::now());
+fn for_model(history: Vec<core_store::Message>, has_tools: bool) -> Vec<ChatMessage> {
+    let mut messages = Vec::with_capacity(history.len());
+    let mut push = |role, content| messages.push(ChatMessage { role, content });
+    for m in history {
+        match m.role {
+            // Leaves out the reply about to be written, and any that failed before the first word.
+            _ if m.role != core_store::Role::Tool && m.content.is_empty() => {}
+            core_store::Role::User => push(Role::User, m.content),
+            core_store::Role::Assistant => push(Role::Assistant, m.content),
+            // A model without tools would only be confused by them.
+            core_store::Role::Tool => {
+                if let Some((call, result)) =
+                    m.tool_call.as_deref().filter(|_| has_tools).and_then(agents::for_model)
+                {
+                    push(Role::ToolCall, call);
+                    push(Role::ToolResult, result);
+                }
+            }
+        }
+    }
+    messages
+}
 
-    let result = {
-        // Waits here if the model is still loading.
-        let engine = state.engine.read().unwrap_or_else(PoisonError::into_inner);
-        engine.generate(messages, GenParams::default(), slot.cancel.clone(), &mut |text| {
-            reply.push_str(text);
-            if last_emit.elapsed() >= EMIT_EVERY {
-                emit_token(app, message_id, &reply[emitted..]);
-                emitted = reply.len();
-                last_emit = Instant::now();
-            }
-            if last_save.elapsed() >= SAVE_EVERY {
-                let _ = state.store().save_partial_reply(message_id, &reply);
-                last_save = Instant::now();
-            }
-        })
-    };
-    if emitted < reply.len() {
-        emit_token(app, message_id, &reply[emitted..]);
+/// The reply being written: what it says so far, and how much of that the UI
+/// and the database already have.
+struct Reply<'a> {
+    app: &'a AppHandle,
+    slot: Slot,
+    ids: SendReceipt,
+    text: String,
+    emitted: usize,
+    last_emit: Instant,
+    last_save: Instant,
+}
+
+impl<'a> Reply<'a> {
+    fn new(app: &'a AppHandle, slot: Slot, ids: SendReceipt) -> Self {
+        let now = Instant::now();
+        Self { app, slot, ids, text: String::new(), emitted: 0, last_emit: now, last_save: now }
     }
 
-    let stats = result.as_ref().copied().unwrap_or_default();
-    let stopped = stats.stopped || result.is_err();
-    let saved = state.store().finish_reply(message_id, &reply, stats.output_tokens, stopped);
-    // Free the slot before the UI hears that it may send again.
-    drop(slot);
+    fn write(mut self, setup: Setup, messages: Vec<ChatMessage>) {
+        let result = self.generate(setup, messages);
+        self.emit();
+        let Self { app, slot, ids, text, .. } = self;
+        let stats = result.as_ref().cloned().unwrap_or_default();
+        let stopped = stats.stopped || result.is_err();
+        let saved = app.state::<AppState>().store().finish_reply(
+            &ids.message_id,
+            &text,
+            stats.output_tokens,
+            stopped,
+        );
+        // Free the slot before the UI hears that it may send again.
+        drop(slot);
 
-    match result.map_err(engine_error).and_then(|_| saved.map_err(store_error)) {
-        Ok(()) => {
-            let done = DoneEvent {
-                message_id: message_id.to_owned(),
-                prompt_tokens: stats.prompt_tokens,
-                output_tokens: stats.output_tokens,
-                tokens_per_sec: stats.tokens_per_sec,
-                stopped,
+        let message_id = ids.message_id;
+        match result.and_then(|_| saved.map_err(store_error)) {
+            Ok(()) => {
+                let done = DoneEvent {
+                    message_id,
+                    prompt_tokens: stats.prompt_tokens,
+                    output_tokens: stats.output_tokens,
+                    tokens_per_sec: stats.tokens_per_sec,
+                    stopped,
+                };
+                let _ = app.emit(EVENT_DONE, done);
+            }
+            Err(error) => {
+                let _ = app.emit(EVENT_CHAT_ERROR, ChatErrorEvent { message_id, error });
+            }
+        }
+    }
+
+    /// Generates, runs the tool the model asks for, and generates again until it
+    /// answers in words.
+    fn generate(&mut self, setup: Setup, mut messages: Vec<ChatMessage>) -> Result<GenStats, AppError> {
+        let state = self.app.state::<AppState>();
+        models::ensure_loaded(self.app, &setup.model)?;
+        let mut params =
+            GenParams { system_prompt: setup.instructions, tools: setup.tools, ..GenParams::default() };
+        let mut output_tokens = 0;
+        for calls_left in (0..=core_skills::MAX_CALLS).rev() {
+            params.may_call = calls_left > 0;
+            let cancel = self.slot.cancel.clone();
+            // Words from before a tool call stay, as their own paragraph.
+            let mut gap = !self.text.is_empty();
+            let mut stats = {
+                let engine = state.engine.read().unwrap_or_else(PoisonError::into_inner);
+                engine
+                    .llm
+                    .generate(&messages, params.clone(), cancel.clone(), &mut |text| {
+                        if std::mem::take(&mut gap) {
+                            self.text.push_str("\n\n");
+                        }
+                        self.push(text);
+                    })
+                    .map_err(engine_error)?
             };
-            let _ = app.emit(EVENT_DONE, done);
+            output_tokens += stats.output_tokens;
+            stats.output_tokens = output_tokens;
+            let Some(call) = stats.tool_call.take() else {
+                if self.text.is_empty() && !stats.stopped && !params.tools.is_empty() {
+                    self.push("I couldn’t work out an answer. Try asking in another way.");
+                }
+                return Ok(stats);
+            };
+            self.emit();
+            let asked = serde_json::to_string(&call).unwrap_or_default();
+            let ran = agents::run(self.app, call, &self.ids.message_id, &self.ids.conversation_id, &cancel);
+            let Some(mut result) = ran else {
+                return Ok(GenStats { stopped: true, ..stats });
+            };
+            if calls_left == 1 {
+                result.push_str("\n(No more tool calls. Answer now.)");
+            }
+            messages.push(ChatMessage { role: Role::ToolCall, content: asked });
+            messages.push(ChatMessage { role: Role::ToolResult, content: result });
         }
-        Err(error) => {
-            let _ = app.emit(EVENT_CHAT_ERROR, ChatErrorEvent { message_id: message_id.to_owned(), error });
+        unreachable!("the last round has no tool calls")
+    }
+
+    fn push(&mut self, text: &str) {
+        self.text.push_str(text);
+        if self.last_emit.elapsed() >= EMIT_EVERY {
+            self.emit();
         }
+        if self.last_save.elapsed() >= SAVE_EVERY {
+            let _ = self.app.state::<AppState>().store().save_partial_reply(&self.ids.message_id, &self.text);
+            self.last_save = Instant::now();
+        }
+    }
+
+    fn emit(&mut self) {
+        if self.emitted < self.text.len() {
+            emit_token(self.app, &self.ids.message_id, &self.text[self.emitted..]);
+            self.emitted = self.text.len();
+        }
+        self.last_emit = Instant::now();
     }
 }
 

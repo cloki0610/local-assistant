@@ -25,6 +25,9 @@ api.workspace = true
 core-download.workspace = true
 core-engine.workspace = true
 core-models.workspace = true
+core-skills.workspace = true
 core-store.workspace = true
 platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tauri = { version = "2", features = [] }

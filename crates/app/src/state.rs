@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::mpsc::Sender;
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
 
 use api::{AppError, EngineState, EngineStatus, ErrorCode};
@@ -12,12 +13,20 @@ use crate::models;
 pub struct AppState {
     pub data_dir: PathBuf,
     pub catalog: Catalog,
-    pub engine: RwLock<Box<dyn LlmEngine>>,
+    pub engine: RwLock<Engine>,
     pub engine_state: Mutex<EngineState>,
     /// Set while a reply is being written.
     pub generating: Mutex<Option<CancelToken>>,
+    /// The question a tool is waiting on: its id, and where the answer goes.
+    pub question: Mutex<Option<(String, Sender<bool>)>>,
     pub downloads: Downloads,
     store: Mutex<Store>,
+}
+
+pub struct Engine {
+    pub llm: Box<dyn LlmEngine>,
+    /// Which model is loaded.
+    pub model_id: Option<String>,
 }
 
 impl AppState {
@@ -29,9 +38,10 @@ impl AppState {
         Ok(Self {
             data_dir,
             catalog,
-            engine: RwLock::new(Box::new(LlamaCppEngine::default())),
+            engine: RwLock::new(Engine { llm: Box::new(LlamaCppEngine::default()), model_id: None }),
             engine_state: Mutex::new(EngineState { status: EngineStatus::Unloaded, error: None }),
             generating: Mutex::new(None),
+            question: Mutex::new(None),
             downloads: Downloads::default(),
             store: Mutex::new(store),
         })

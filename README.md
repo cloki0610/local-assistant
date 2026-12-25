@@ -15,6 +15,7 @@ models with [llama.cpp](https://github.com/ggml-org/llama.cpp).
 | `core-engine` | The `LlmEngine` trait, and llama.cpp behind it |
 | `core-models` | Model catalog, license rules, memory limits |
 | `core-store` | SQLite: conversations, settings, installed models, downloads |
+| `core-skills` | Built-in tools, and the prompt an agent gives the model |
 | `platform` | Memory and CPU facts from the operating system |
 | `api` | Types shared by the app and the UI |
 | `app` | Tauri commands and events |

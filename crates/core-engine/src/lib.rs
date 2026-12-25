@@ -2,6 +2,7 @@
 //! llama.cpp can be swapped for Candle without changes elsewhere.
 
 mod llama;
+mod tools;
 mod trim;
 mod utf8;
 
@@ -10,6 +11,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use llama::LlamaCppEngine;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+pub use tools::system_prompt;
 
 pub trait LlmEngine: Send + Sync {
     /// Loads a model, replacing the current one. Blocks until it is ready.
@@ -18,6 +22,10 @@ pub trait LlmEngine: Send + Sync {
     fn is_loaded(&self) -> bool;
     /// Streams the reply through `on_token` and returns when it is done or stopped.
     /// The oldest messages are left out if the conversation outgrows the context.
+    ///
+    /// If the model asks for a tool, the reply ends there and the call is in
+    /// [`GenStats::tool_call`]. Run it, add a [`Role::ToolCall`] and a
+    /// [`Role::ToolResult`] message, and generate again.
     fn generate(
         &self,
         messages: &[ChatMessage],
@@ -47,11 +55,22 @@ pub struct GenParams {
     pub top_p: f32,
     pub max_tokens: u32,
     pub system_prompt: String,
+    /// What the model may call. Only pass these to a model that supports it.
+    pub tools: Vec<ToolSpec>,
+    /// `false` makes the model answer in words, even though it has tools.
+    pub may_call: bool,
 }
 
 impl Default for GenParams {
     fn default() -> Self {
-        Self { temperature: 0.7, top_p: 0.9, max_tokens: 1024, system_prompt: String::new() }
+        Self {
+            temperature: 0.7,
+            top_p: 0.9,
+            max_tokens: 1024,
+            system_prompt: String::new(),
+            tools: Vec::new(),
+            may_call: true,
+        }
     }
 }
 
@@ -60,6 +79,37 @@ pub enum Role {
     System,
     User,
     Assistant,
+    /// A [`ToolCall`] the model made, as JSON.
+    ToolCall,
+    /// What the tool answered.
+    ToolResult,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolSpec {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub params: Vec<Param>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Param {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub kind: ParamKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ParamKind {
+    Text,
+    Number,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub name: String,
+    #[serde(rename = "arguments")]
+    pub args: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,7 +118,7 @@ pub struct ChatMessage {
     pub content: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GenStats {
     pub prompt_tokens: u32,
     /// Prompt tokens already in memory from the previous turn, so not computed again.
@@ -76,6 +126,7 @@ pub struct GenStats {
     pub output_tokens: u32,
     pub tokens_per_sec: f32,
     pub stopped: bool,
+    pub tool_call: Option<ToolCall>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

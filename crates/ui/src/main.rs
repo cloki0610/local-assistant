@@ -1,5 +1,7 @@
+mod agents;
 mod app;
 mod chat;
+mod dialog;
 mod download;
 mod icons;
 mod ipc;

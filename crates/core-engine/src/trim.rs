@@ -11,8 +11,8 @@ pub struct Fitted<T> {
 
 /// Drops the oldest turns until the prompt plus the reply fits in `n_ctx`.
 ///
-/// The system prompt and the newest message always stay. If those two alone
-/// leave less than `max_tokens`, the reply is shortened instead.
+/// The system prompt always stays, and so does everything from the newest user
+/// message on, which includes tool results for it. If those alone leave less than `max_tokens`, the reply is shortened instead.
 pub fn fit<T>(
     messages: &[ChatMessage],
     n_ctx: u32,
@@ -27,19 +27,18 @@ pub fn fit<T>(
         if free >= max_tokens {
             return Ok(Fitted { prompt, max_tokens });
         }
-        if kept.len() <= system + 1 {
+        let newest = kept.iter().rposition(|m| m.role == Role::User).unwrap_or(system);
+        if newest <= system {
             return if free >= MIN_REPLY.min(max_tokens) {
                 Ok(Fitted { prompt, max_tokens: free })
             } else {
                 Err(EngineError::ContextOverflow)
             };
         }
-        // Drop the oldest message, and the replies that followed it, so the
+        // Drop the oldest message and everything that answered it, so the
         // conversation still starts with the user.
-        kept.remove(system);
-        while kept.len() > system + 1 && kept[system].role == Role::Assistant {
-            kept.remove(system);
-        }
+        let answers = kept[system + 1..].iter().take_while(|m| m.role != Role::User).count();
+        kept.drain(system..=system + answers);
     }
 }
 
@@ -77,6 +76,22 @@ mod tests {
         ];
         let f = fit(&m, 110, 100, chars).unwrap();
         assert_eq!(text(&f), "sscccc");
+    }
+
+    #[test]
+    fn tool_results_go_with_the_message_they_answer() {
+        let m = [
+            msg(Role::User, "aaaa"),
+            msg(Role::ToolCall, "bb"),
+            msg(Role::ToolResult, "cc"),
+            msg(Role::Assistant, "dd"),
+            msg(Role::User, "eeee"),
+            msg(Role::ToolCall, "ff"),
+            msg(Role::ToolResult, "gg"),
+        ];
+        assert_eq!(text(&fit(&m, 110, 100, chars).unwrap()), "eeeeffgg");
+        // Never drops the question being answered.
+        assert_eq!(fit(&m, 105, 100, chars).unwrap().max_tokens, 97);
     }
 
     #[test]

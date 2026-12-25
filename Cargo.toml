@@ -13,6 +13,7 @@ api = { path = "crates/api" }
 core-download = { path = "crates/core-download" }
 core-engine = { path = "crates/core-engine" }
 core-models = { path = "crates/core-models" }
+core-skills = { path = "crates/core-skills" }
 core-store = { path = "crates/core-store" }
 platform = { path = "crates/platform" }
 serde = { version = "1", features = ["derive"] }

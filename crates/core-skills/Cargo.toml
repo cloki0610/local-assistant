@@ -1,0 +1,13 @@
+[package]
+name = "core-skills"
+description = "Built-in tools, and the prompt an agent gives the model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+core-engine.workspace = true
+core-store.workspace = true
+serde_json.workspace = true

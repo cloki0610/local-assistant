@@ -13,11 +13,14 @@ use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::{LlamaChatMessage, LlamaChatTemplate, LlamaModel};
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
+use llama_cpp_2::token::logit_bias::LlamaLogitBias;
 
+use crate::tools::{self, Marker};
 use crate::trim::{self, Fitted};
 use crate::utf8::Utf8Stream;
 use crate::{
     CancelToken, ChatMessage, EngineError, GenParams, GenStats, LlmEngine, LoadOptions, ModelInfo, Role,
+    ToolCall,
 };
 
 /// Prompt tokens computed per step. Stop is checked between steps.
@@ -187,8 +190,9 @@ impl<'m> Session<'m> {
 
     fn generate(&mut self, job: &Job) -> Result<GenStats, EngineError> {
         let mut messages = Vec::with_capacity(job.messages.len() + 1);
-        if !job.params.system_prompt.trim().is_empty() {
-            messages.push(ChatMessage { role: Role::System, content: job.params.system_prompt.clone() });
+        let system = tools::system_prompt(&job.params.system_prompt, &job.params.tools);
+        if !system.is_empty() {
+            messages.push(ChatMessage { role: Role::System, content: system });
         }
         messages.extend_from_slice(&job.messages);
 
@@ -202,7 +206,26 @@ impl<'m> Session<'m> {
         };
         stats.reused_tokens = reused as u32;
 
-        let mut sampler = sampler(&job.params);
+        let has_tools = !job.params.tools.is_empty();
+        // Small models can start thinking again after the empty section.
+        let mut banned = Vec::new();
+        if !self.no_think.is_empty() {
+            banned.extend(["<think>", "</think>"].iter().filter_map(|m| self.only_token(m)));
+        }
+        if has_tools && !job.params.may_call {
+            banned.extend(tools::MARKERS.iter().filter_map(|m| self.first_token(m)));
+        }
+        let mut sampler = self.sampler(&job.params, &banned, None)?;
+        // Used for the first token only.
+        let mut opener = None;
+        if has_tools {
+            let bare = tools::BARE_CALL.iter().filter_map(|m| self.first_token(m));
+            let banned = banned.iter().copied().chain(bare).collect::<Vec<_>>();
+            opener = Some(self.sampler(&job.params, &banned, None)?);
+        }
+        let mut marker = Marker::new(has_tools);
+        // Set once the model starts a call.
+        let mut call: Option<String> = None;
         let mut text = Utf8Stream::default();
         let mut batch = LlamaBatch::new(1, 1);
         let vocab = self.model.vocab();
@@ -212,36 +235,92 @@ impl<'m> Session<'m> {
                 stats.stopped = true;
                 break;
             }
-            let token = sampler.sample(&self.ctx, -1);
+            let token = opener.take().as_mut().unwrap_or(&mut sampler).sample(&self.ctx, -1);
             if vocab.is_eog(token) {
                 break;
             }
             stats.output_tokens += 1;
-            let piece = text.push(&vocab.token_to_piece(token, false, None));
-            if !piece.is_empty() && job.events.send(Event::Text(piece)).is_err() {
-                break;
-            }
+            let piece = text.push(&vocab.token_to_piece(token, has_tools, None));
             batch.clear();
             batch.add(token, self.held.len() as i32, &[0], true).map_err(internal)?;
             self.decode(&mut batch, &[token])?;
+            if let Some(call) = &mut call {
+                call.push_str(&piece);
+                continue;
+            }
+            let (visible, starts_call) = marker.push(&piece);
+            if !visible.is_empty() && job.events.send(Event::Text(visible)).is_err() {
+                break;
+            }
+            if starts_call {
+                if !job.params.may_call {
+                    break;
+                }
+                call = Some(String::new());
+                // From here on the model can only write a valid call.
+                let params = GenParams { temperature: 0.0, ..job.params.clone() };
+                sampler = self.sampler(&params, &[], Some(&tools::grammar(&job.params.tools)))?;
+            }
+        }
+        if !stats.stopped {
+            match &call {
+                // Unreadable only if the reply ran out of room in the middle of it.
+                Some(json) => stats.tool_call = serde_json::from_str::<ToolCall>(json).ok(),
+                None => drop(job.events.send(Event::Text(marker.rest()))),
+            }
         }
         let secs = started.elapsed().as_secs_f32();
         stats.tokens_per_sec = if secs > 0.0 { stats.output_tokens as f32 / secs } else { 0.0 };
         Ok(stats)
     }
 
+    fn sampler(
+        &self,
+        p: &GenParams,
+        banned: &[LlamaToken],
+        grammar: Option<&str>,
+    ) -> Result<LlamaSampler, EngineError> {
+        let mut chain = Vec::new();
+        if let Some(grammar) = grammar {
+            chain.push(LlamaSampler::grammar(self.model, grammar, "root").map_err(internal)?);
+        }
+        if !banned.is_empty() {
+            let biases =
+                banned.iter().map(|t| LlamaLogitBias::new(*t, f32::NEG_INFINITY)).collect::<Vec<_>>();
+            chain.push(LlamaSampler::logit_bias(self.model.vocab().n_tokens(), &biases));
+        }
+        if p.temperature <= 0.0 {
+            chain.push(LlamaSampler::greedy());
+        } else {
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos());
+            chain.extend([
+                LlamaSampler::top_p(p.top_p, 1),
+                LlamaSampler::temp(p.temperature),
+                LlamaSampler::dist(seed),
+            ]);
+        }
+        Ok(LlamaSampler::chain_simple(chain))
+    }
+
+    fn first_token(&self, text: &str) -> Option<LlamaToken> {
+        self.model.vocab().tokenize(text.as_bytes(), false, true).first().copied()
+    }
+
+    /// The token for `text`, if the model has one for exactly that.
+    fn only_token(&self, text: &str) -> Option<LlamaToken> {
+        match self.model.vocab().tokenize(text.as_bytes(), false, true)[..] {
+            [token] => Some(token),
+            _ => None,
+        }
+    }
+
     fn tokenize(&self, messages: &[ChatMessage]) -> Result<Vec<LlamaToken>, EngineError> {
-        let chat = messages
-            .iter()
-            .map(|m| {
-                let role = match m.role {
-                    Role::System => "system",
-                    Role::User => "user",
-                    Role::Assistant => "assistant",
-                };
-                // llama.cpp takes C strings, which can't hold a null byte.
-                LlamaChatMessage::new(role.into(), m.content.replace('\0', "")).map_err(internal)
-            })
+        let chat = tools::render(messages)
+            .into_iter()
+            // llama.cpp takes C strings, which can't hold a null byte.
+            .map(|(role, text)| LlamaChatMessage::new(role.into(), text.replace('\0', "")).map_err(internal))
             .collect::<Result<Vec<_>, _>>()?;
         let mut prompt = self
             .model
@@ -299,17 +378,4 @@ impl<'m> Session<'m> {
 
 fn chatml() -> LlamaChatTemplate {
     LlamaChatTemplate::new("chatml").expect("no null byte")
-}
-
-fn sampler(p: &GenParams) -> LlamaSampler {
-    if p.temperature <= 0.0 {
-        return LlamaSampler::greedy();
-    }
-    let seed =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-    LlamaSampler::chain_simple([
-        LlamaSampler::top_p(p.top_p, 1),
-        LlamaSampler::temp(p.temperature),
-        LlamaSampler::dist(seed),
-    ])
 }
