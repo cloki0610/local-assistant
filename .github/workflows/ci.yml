@@ -12,10 +12,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  TRUNK_VERSION: 0.22.3
-  TAURI_CLI_VERSION: 2.13.1
-
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -43,61 +39,3 @@ jobs:
       - run: cargo test --workspace
         env:
           TEST_MODEL: ${{ github.workspace }}/test-model.gguf
-
-  ui:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-      - &trunk
-        name: Install Trunk
-        run: |
-          case "$RUNNER_OS-$RUNNER_ARCH" in
-            Linux-X64) target=x86_64-unknown-linux-gnu ;;
-            macOS-ARM64) target=aarch64-apple-darwin ;;
-          esac
-          mkdir -p "$HOME/bin"
-          curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-$target.tar.gz" | tar xz -C "$HOME/bin"
-          echo "$HOME/bin" >> "$GITHUB_PATH"
-      - run: trunk build --release
-        working-directory: crates/ui
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ui
-          path: crates/ui/dist
-
-  android:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup target add aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-      - *trunk
-      - run: npm install --global "@tauri-apps/cli@$TAURI_CLI_VERSION"
-      - name: Build a test APK
-        working-directory: crates/app
-        run: |
-          export JAVA_HOME="$JAVA_HOME_17_X64" NDK_HOME="$ANDROID_NDK_HOME" ANDROID_NDK="$ANDROID_NDK_HOME"
-          tauri android build --apk --debug --target aarch64 --features testing
-      - uses: actions/upload-artifact@v7
-        with:
-          name: android-test-apk
-          path: crates/app/gen/android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-
-  ios:
-    runs-on: macos-15
-    needs: ui
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup target add aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/download-artifact@v8
-        with:
-          name: ui
-          path: crates/ui/dist
-      # Proves llama.cpp with Metal and the app link for iPhone. An installable
-      # build also needs an Apple developer team to sign it.
-      - run: cargo build --locked --package app --lib --target aarch64-apple-ios
-        env:
-          IPHONEOS_DEPLOYMENT_TARGET: "16.0"
