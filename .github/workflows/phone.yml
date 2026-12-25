@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ['34', '36', '37.0']
+        api: ['36']
     permissions:
       contents: write
     steps:

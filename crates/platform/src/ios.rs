@@ -291,10 +291,25 @@ pub fn share(file: &Path) {
             None,
         )
     };
-    #[expect(deprecated, reason = "the app has a single window")]
-    let window = UIApplication::sharedApplication(main).windows().firstObject();
-    if let Some(screen) = window.and_then(|w| w.rootViewController()) {
+    if let Some(screen) = window(main).and_then(|w| w.rootViewController()) {
         screen.presentViewController_animated_completion(&sheet, true, None);
+    }
+}
+
+#[expect(deprecated, reason = "the app has a single window")]
+fn window(main: MainThreadMarker) -> Option<Retained<UIWindow>> {
+    UIApplication::sharedApplication(main).windows().firstObject()
+}
+
+/// Uses the dark look, the light one, or with `None` the phone's own. This
+/// also goes for the clock above the app. Only does something on the main thread.
+pub fn force_dark(dark: Option<bool>) {
+    if let Some(window) = MainThreadMarker::new().and_then(window) {
+        window.setOverrideUserInterfaceStyle(match dark {
+            Some(true) => UIUserInterfaceStyle::Dark,
+            Some(false) => UIUserInterfaceStyle::Light,
+            None => UIUserInterfaceStyle::Unspecified,
+        });
     }
 }
 

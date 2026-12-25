@@ -75,6 +75,42 @@ pub fn go_home() {
     });
 }
 
+/// Whether the user has the phone in dark mode.
+pub fn dark() -> bool {
+    const NIGHT_MASK: i32 = 0x30;
+    const NIGHT_YES: i32 = 0x20;
+    with_java(|env, context| {
+        let resources =
+            env.call_method(context, "getResources", "()Landroid/content/res/Resources;", &[])?.l()?;
+        let config = env
+            .call_method(&resources, "getConfiguration", "()Landroid/content/res/Configuration;", &[])?
+            .l()?;
+        let mode = env.get_field(&config, "uiMode", "I")?.i()?;
+        Ok(mode & NIGHT_MASK == NIGHT_YES)
+    })
+    .unwrap_or(false)
+}
+
+/// Makes the clock and the other icons around the app readable. Call it on the main thread.
+pub fn color_bars(env: &mut JNIEnv, activity: &JObject, dark: bool) {
+    // For dark icons behind the status bar and the navigation bar.
+    const LIGHT_BARS: i32 = 8 | 16;
+    let result = env.with_local_frame(8, |env| -> Result<()> {
+        let window = env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
+        let bars = env
+            .call_method(&window, "getInsetsController", "()Landroid/view/WindowInsetsController;", &[])?
+            .l()?;
+        let on = if dark { 0 } else { LIGHT_BARS };
+        let args = [JValue::Int(on), JValue::Int(LIGHT_BARS)];
+        env.call_method(&bars, "setSystemBarsAppearance", "(II)V", &args)?;
+        Ok(())
+    });
+    // Android 10 doesn't have this. There the icons follow the phone's own theme.
+    if result.is_err() {
+        let _ = env.exception_clear();
+    }
+}
+
 /// Whether the connection in use may cost money, as mobile data does.
 pub fn metered() -> bool {
     with_java(|env, context| {

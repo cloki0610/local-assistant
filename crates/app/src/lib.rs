@@ -80,6 +80,7 @@ pub fn run() {
             commands::chat_regenerate,
             commands::app_visible,
             commands::app_hide,
+            commands::theme_apply,
             commands::chat_stop,
         ])
         .run(tauri::generate_context!())

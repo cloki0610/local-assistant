@@ -8,8 +8,10 @@ mod ios;
 
 use std::path::PathBuf;
 
+#[cfg(target_os = "android")]
+pub use android::{color_bars, dark};
 #[cfg(target_os = "ios")]
-pub use ios::{exclude_from_backup, notify, on_launch, settled, share};
+pub use ios::{exclude_from_backup, force_dark, notify, on_launch, settled, share};
 
 /// Where large files go, if it isn't with the rest of the app's data.
 pub fn files_folder() -> Option<PathBuf> {

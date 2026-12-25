@@ -778,19 +778,32 @@ impl Model {
         );
     }
 
-    /// Lets the style sheet follow the chosen theme.
+    /// Shows the chosen theme, and keeps up with the phone's own.
     fn follow_theme(self) {
+        let theme = Memo::new(move |_| self.settings.with(|s| s.as_ref().map(|s| s.theme)));
+        let apply = move || {
+            let Some(theme) = theme.get_untracked() else { return };
+            spawn_local(async move {
+                let dark: Option<bool> =
+                    ipc::call("theme_apply", json!({ "theme": theme })).await.unwrap_or_default();
+                let name = match (theme, dark) {
+                    (Theme::Dark, _) | (_, Some(true)) => "dark",
+                    (Theme::Light, _) | (_, Some(false)) => "light",
+                    (Theme::System, None) => "system",
+                };
+                if let Some(root) = document().document_element() {
+                    let _ = root.set_attribute("data-theme", name);
+                }
+            });
+        };
         Effect::new(move |_| {
-            let theme = self.settings.with(|s| s.as_ref().map(|s| s.theme)).unwrap_or_default();
-            let name = match theme {
-                Theme::System => "system",
-                Theme::Light => "light",
-                Theme::Dark => "dark",
-            };
-            if let Some(root) = document().document_element() {
-                let _ = root.set_attribute("data-theme", name);
-            }
+            theme.track();
+            apply();
         });
+        // Android's page can't see the phone's theme. It changes while the user
+        // is elsewhere, such as in the quick settings.
+        let _ = window_event_listener(leptos::ev::focus, move |_| apply());
+        let _ = window_event_listener(leptos::ev::visibilitychange, move |_| apply());
     }
 }
 
