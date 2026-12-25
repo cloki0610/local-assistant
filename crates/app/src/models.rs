@@ -23,16 +23,16 @@ pub fn relative_path(id: &str) -> String {
 }
 
 /// Makes the database match the files on disk, and makes sure one model is active.
-pub fn reconcile(store: &mut Store, catalog: &Catalog, data_dir: &Path) -> Result<(), StoreError> {
+pub fn reconcile(store: &mut Store, catalog: &Catalog, files_dir: &Path) -> Result<(), StoreError> {
     for m in store.installed_models()? {
-        if !data_dir.join(&m.file_path).is_file() {
+        if !files_dir.join(&m.file_path).is_file() {
             store.remove_model(&m.id)?;
         }
     }
     if cfg!(feature = "testing") {
         for m in &catalog.models {
             let file_path = relative_path(&m.id);
-            let Ok(file) = std::fs::metadata(data_dir.join(&file_path)) else { continue };
+            let Ok(file) = std::fs::metadata(files_dir.join(&file_path)) else { continue };
             store.add_model(&InstalledModel {
                 id: m.id.clone(),
                 file_path,
@@ -122,7 +122,7 @@ fn remove(state: &AppState, model: &InstalledModel) -> Result<(), AppError> {
         engine.model_id = None;
     }
     // First the file: if the app dies in between, the next start notices that it is gone.
-    if let Err(e) = std::fs::remove_file(state.data_dir.join(&model.file_path))
+    if let Err(e) = std::fs::remove_file(state.files_dir.join(&model.file_path))
         && e.kind() != std::io::ErrorKind::NotFound
     {
         return Err(AppError::new(ErrorCode::Internal, format!("The file couldn’t be deleted. {e}")));
@@ -161,6 +161,16 @@ pub fn visible(app: &AppHandle, visible: bool) {
     });
 }
 
+/// Frees the model's memory when the phone runs short, so the system doesn't close the app.
+pub fn watch_memory(app: &AppHandle) {
+    loop {
+        std::thread::sleep(Duration::from_secs(10));
+        if platform::memory_is_low() {
+            unload(app);
+        }
+    }
+}
+
 /// How much the model can keep in mind, in tokens.
 pub fn context_tokens() -> u32 {
     let ram = core_models::advertised_ram(platform::total_memory());
@@ -183,7 +193,7 @@ pub fn ensure_loaded(app: &AppHandle, model: &InstalledModel) -> Result<(), AppE
     }
     engine.model_id = None;
     set_state(app, EngineStatus::Loading, None);
-    match engine.llm.load(&state.data_dir.join(&model.file_path), opts) {
+    match engine.llm.load(&state.files_dir.join(&model.file_path), opts) {
         Ok(_) => {
             engine.model_id = Some(model.id.clone());
             set_state(app, EngineStatus::Ready, None);

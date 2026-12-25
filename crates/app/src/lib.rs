@@ -22,12 +22,18 @@ pub fn run() {
         .setup(|app| {
             let state = AppState::open(app.path().app_data_dir()?)?;
             app.manage(state);
-            downloads::resume_all(app.handle());
+            let handle = app.handle().clone();
+            // Asking the system about its downloads may take a moment.
+            std::thread::spawn(move || downloads::resume_all(&handle));
             let handle = app.handle().clone();
             // Loading takes seconds, so the window doesn't wait for it.
             std::thread::spawn(move || models::load_active(&handle));
             let handle = app.handle().clone();
             std::thread::spawn(move || hub::refresh_catalog(&handle));
+            let handle = app.handle().clone();
+            std::thread::spawn(move || models::watch_memory(&handle));
+            #[cfg(target_os = "ios")]
+            platform::on_launch();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

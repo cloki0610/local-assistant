@@ -1,4 +1,38 @@
-//! Facts about the device. The Android and iOS download code joins this crate later.
+//! What only the phone's own system can tell or do.
+
+#[cfg(target_os = "android")]
+mod android;
+pub mod background;
+#[cfg(target_os = "ios")]
+mod ios;
+
+use std::path::PathBuf;
+
+#[cfg(target_os = "ios")]
+pub use ios::{exclude_from_backup, notify, on_launch, settled, share};
+
+/// Where large files go, if it isn't with the rest of the app's data.
+pub fn files_folder() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    return android::files_folder();
+    #[cfg(not(target_os = "android"))]
+    None
+}
+
+/// Whether the connection in use may cost money, as mobile data does.
+pub fn metered() -> bool {
+    #[cfg(target_os = "android")]
+    return android::metered();
+    #[cfg(target_os = "ios")]
+    return ios::metered();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    false
+}
+
+/// Whether the system may soon close apps to get memory back.
+pub fn memory_is_low() -> bool {
+    imp::memory_is_low().unwrap_or(false)
+}
 
 /// Physical memory in bytes as the system reports it, or 0 if unknown.
 pub fn total_memory() -> u64 {
@@ -24,11 +58,17 @@ mod imp {
     use std::fs;
 
     pub fn total_memory() -> Option<u64> {
-        parse_meminfo(&fs::read_to_string("/proc/meminfo").ok()?)
+        parse_meminfo(&fs::read_to_string("/proc/meminfo").ok()?, "MemTotal:")
     }
 
-    pub fn parse_meminfo(text: &str) -> Option<u64> {
-        let kb = text.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
+    pub fn memory_is_low() -> Option<bool> {
+        let text = fs::read_to_string("/proc/meminfo").ok()?;
+        // Android starts to close apps in the background at around this share.
+        Some(parse_meminfo(&text, "MemAvailable:")? < parse_meminfo(&text, "MemTotal:")? / 16)
+    }
+
+    pub fn parse_meminfo(text: &str, name: &str) -> Option<u64> {
+        let kb = text.lines().find_map(|l| l.strip_prefix(name))?;
         Some(kb.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
     }
 
@@ -55,8 +95,11 @@ mod imp {
 
         #[test]
         fn reads_total_memory() {
-            assert_eq!(parse_meminfo("MemTotal:        7812345 kB\nMemFree: 1 kB\n"), Some(7_812_345 * 1024));
-            assert_eq!(parse_meminfo("nonsense"), None);
+            assert_eq!(
+                parse_meminfo("MemTotal:        7812345 kB\nMemFree: 1 kB\n", "MemTotal:"),
+                Some(7_812_345 * 1024)
+            );
+            assert_eq!(parse_meminfo("nonsense", "MemTotal:"), None);
         }
 
         #[test]
@@ -78,6 +121,22 @@ mod imp {
         sysctl::<u64>(c"hw.memsize")
     }
 
+    #[cfg(target_os = "ios")]
+    pub fn memory_is_low() -> Option<bool> {
+        unsafe extern "C" {
+            fn os_proc_available_memory() -> usize;
+        }
+        // SAFETY: it takes nothing and only reads a counter. iOS has it since version 13.
+        let left = unsafe { os_proc_available_memory() };
+        // iOS closes an app that reaches its limit, without asking.
+        Some(left > 0 && left < 150_000_000)
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn memory_is_low() -> Option<bool> {
+        None
+    }
+
     pub fn fast_cores() -> Option<u32> {
         sysctl::<u32>(c"hw.perflevel0.physicalcpu")
     }
@@ -96,6 +155,10 @@ mod imp {
 #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
 mod imp {
     pub fn total_memory() -> Option<u64> {
+        None
+    }
+
+    pub fn memory_is_low() -> Option<bool> {
         None
     }
 

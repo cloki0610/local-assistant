@@ -1,0 +1,65 @@
+name: Phone
+on:
+  push:
+    branches: [next]
+permissions:
+  contents: read
+env:
+  TRUNK_VERSION: 0.22.3
+  TAURI_CLI_VERSION: 2.13.1
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Trunk
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) target=x86_64-unknown-linux-gnu ;;
+            macOS-ARM64) target=aarch64-apple-darwin ;;
+          esac
+          mkdir -p "$HOME/bin"
+          curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-$target.tar.gz" | tar xz -C "$HOME/bin"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - run: npm install --global "@tauri-apps/cli@$TAURI_CLI_VERSION"
+      - name: Build a test APK
+        working-directory: crates/app
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64" NDK_HOME="$ANDROID_NDK_HOME" ANDROID_NDK="$ANDROID_NDK_HOME"
+          tauri android build --apk --debug --target x86_64 --features testing
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk-x86
+          path: crates/app/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+  run:
+    runs-on: ubuntu-24.04
+    needs: build
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: apk-x86
+          path: apk
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - run: npm install playwright-core
+        working-directory: .github/phone
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          ram-size: 6144M
+          disk-size: 8G
+          script: sh .github/phone/run.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: phone
+          path: out

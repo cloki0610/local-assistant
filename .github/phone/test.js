@@ -1,0 +1,52 @@
+const { _android } = require('playwright-core');
+const { execSync } = require('child_process');
+const pkg = 'dev.localassistant.mobile';
+const sh = c => { try { return execSync('adb shell ' + JSON.stringify(c), { timeout: 60000 }).toString().trim(); } catch (e) { return 'ERR ' + e.message; } };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+let device, page, n = 0;
+const shot = async name => { execSync(`adb exec-out screencap -p > out/${String(++n).padStart(2, '0')}-${name}.png`); console.log(new Date().toISOString().slice(11, 19), 'shot', name); };
+const open = async () => {
+  sh(`am start -W -n ${pkg}/.MainActivity`); await wait(4000);
+  const view = await device.webView({ pkg }); page = await view.page(); page.setDefaultTimeout(20000);
+  page.on('console', m => console.log('console', m.text())); page.on('pageerror', e => console.log('pageerror', e.message));
+};
+const tap = async (text, opt = {}) => { await page.getByRole(opt.role || 'button', { name: text, exact: !!opt.exact }).first().click(); await wait(opt.wait || 800); };
+const text = () => page.evaluate(() => document.body.innerText.replace(/\n+/g, ' | '));
+const dm = () => sh('dumpsys activity service com.android.providers.downloads 2>/dev/null | head -5; content query --uri content://downloads/all_downloads 2>&1 | head -5 | cut -c1-900');
+const files = () => sh(`ls -la /sdcard/Android/data/${pkg}/files/models`);
+const step = async (name, f) => { try { await f(); await shot(name); console.log('OK', name); } catch (e) { console.log('FAIL', name, e.message.split('\n')[0]); try { console.log(await text()); } catch {} await shot('FAIL-' + name); } };
+(async () => {
+  [device] = await _android.devices();
+  sh('cmd uimode night no');
+  await open();
+  await step('welcome', async () => console.log(await text()));
+  await step('picker', async () => { await tap('Get started'); });
+  await step('waiting-or-going', async () => { await tap('Download, SmolLM2 360M', { wait: 6000 }); console.log(await text()); console.log(dm(), files()); });
+  await step('notifications', async () => { sh('cmd statusbar expand-notifications'); await wait(1500); });
+  sh('cmd statusbar collapse'); await wait(800);
+  await step('paused', async () => { await tap('Pause', { wait: 4000 }); console.log(await text()); console.log(files()); });
+  await step('resumed', async () => { await tap('Resume', { wait: 3000 }); console.log(await text()); console.log(files()); });
+  await step('cancelled', async () => { await tap('Cancel', { wait: 3500 }); console.log(await text()); console.log(files(), dm()); });
+  await step('started-again', async () => { await tap('Download, SmolLM2 360M', { wait: 3000 }); console.log(await text()); });
+  await step('killed', async () => { sh('input keyevent HOME'); await wait(1000); sh(`am kill ${pkg}`); await wait(1000); console.log('pid', sh(`pidof ${pkg}`)); });
+  for (let i = 0; i < 40; i++) { const f = files(); if (i % 5 == 0) console.log(f); await wait(3000); if (/system/.test(f) && / 270590880 |2[0-9]{8}/.test(f) && i > 8) break; }
+  await step('notification-ready', async () => { sh('cmd statusbar expand-notifications'); await wait(1500); });
+  sh('cmd statusbar collapse');
+  await step('reopened', async () => { await open(); await wait(15000); console.log(await text()); console.log(files()); });
+  await step('chat', async () => { await page.getByLabel('Message', { exact: true }).fill('What is the capital of France?'); await tap('Send', { wait: 25000 }); console.log(await text()); });
+  await step('export-sheet', async () => { await tap('Export this chat'); });
+  await step('save-dialog', async () => { await tap('PDF', { wait: 4000 }); });
+  await step('saved', async () => {
+    sh('uiautomator dump /sdcard/u.xml'); const x = sh('cat /sdcard/u.xml');
+    const m = x.match(/text="SAVE"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i); console.log('save button', m && m[0].slice(0, 80));
+    sh(`input tap ${(+m[1] + +m[3]) / 2} ${(+m[2] + +m[4]) / 2}`); await wait(3000); console.log(await text());
+    console.log(sh('find /sdcard/Download /sdcard/Documents -type f | xargs ls -la'));
+  });
+  await step('back-button', async () => { await tap('Open conversations'); await tap('Settings', { exact: true }); await tap('About and licenses'); await tap('All software licenses'); console.log((await text()).slice(0, 200)); sh('input keyevent BACK'); await wait(1000); await shot('back1'); sh('input keyevent BACK'); await wait(1000); await shot('back2'); sh('input keyevent BACK'); await wait(1000); console.log(await text()); });
+  await step('copy-report', async () => { await tap('Copy reply'); await tap('More for this reply'); await shot('reply-sheet'); await tap('Report', { wait: 3000 }); });
+  sh('input keyevent BACK'); await wait(1000);
+  await step('keyboard', async () => { await open(); await page.getByLabel('Message', { exact: true }).tap(); await wait(2500); });
+  await step('dark', async () => { sh('input keyevent BACK'); sh('cmd uimode night yes'); await wait(2000); });
+  console.log(sh(`dumpsys meminfo ${pkg} | head -30`));
+  process.exit(0);
+})().catch(e => { console.log('CRASH', e); process.exit(1); });

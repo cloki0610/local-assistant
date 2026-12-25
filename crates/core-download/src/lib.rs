@@ -17,7 +17,7 @@ use ureq::Agent;
 use ureq::http::header::{CONTENT_RANGE, IF_RANGE, RANGE};
 use ureq::http::{HeaderMap, StatusCode};
 
-use speed::Speed;
+pub use speed::Speed;
 
 const REPORT_EVERY: Duration = Duration::from_millis(250);
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -87,10 +87,19 @@ enum Attempt {
 
 pub struct Client {
     agent: Agent,
+    /// Asked before and during a download. A `false` counts as a lost connection.
+    may_connect: Box<dyn Fn() -> bool>,
 }
 
 impl Default for Client {
     fn default() -> Self {
+        Self::new(|| true)
+    }
+}
+
+impl Client {
+    /// `may_connect` tells whether the connection in use is one that downloads may use.
+    pub fn new(may_connect: impl Fn() -> bool + 'static) -> Self {
         let config = Agent::config_builder()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(15)))
@@ -98,11 +107,9 @@ impl Default for Client {
             // A connection that goes quiet counts as lost.
             .timeout_per_read(Some(Duration::from_secs(20)))
             .build();
-        Self { agent: config.into() }
+        Self { agent: config.into(), may_connect: Box::new(may_connect) }
     }
-}
 
-impl Client {
     /// Fetches, checks and moves the file into place, retrying until done or stopped.
     pub fn download(
         &self,
@@ -150,6 +157,12 @@ impl Client {
         let mut etag = None;
         let mut delay = FIRST_RETRY;
         loop {
+            while !(self.may_connect)() {
+                on_event(Event::Waiting);
+                if !sleep(FIRST_RETRY, stop) {
+                    return Ok(false);
+                }
+            }
             let before = size_of(part);
             match self.fetch_rest(req, part, &mut etag, stop, &mut speed, on_event)? {
                 Attempt::Complete => return Ok(true),
@@ -245,6 +258,9 @@ impl Client {
                     bytes_per_sec: speed.bytes_per_sec(),
                 }));
                 reported = Some(Instant::now());
+                if done < req.size && !(self.may_connect)() {
+                    return Ok(Attempt::ConnectionLost);
+                }
             }
         }
         file.sync_all()?;

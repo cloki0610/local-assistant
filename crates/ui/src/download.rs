@@ -48,6 +48,15 @@ pub fn DownloadScreen() -> impl IntoView {
             .unwrap_or_else(|| "It didn’t work.".into()),
         DownloadState::Ready | DownloadState::Cancelled => String::new(),
     };
+    let advice = move || {
+        if halted() {
+            "Nothing is lost while it’s paused."
+        } else if download.with(|d| d.as_ref().is_some_and(|d| d.background)) {
+            "You can lock your phone or leave the app. You’ll get a notification when it’s downloaded."
+        } else {
+            "Keep the app open while it downloads. If it’s interrupted, nothing is lost."
+        }
+    };
     let checking = move || state() == DownloadState::Verifying;
     view! {
         <main class="screen getting">
@@ -76,7 +85,7 @@ pub fn DownloadScreen() -> impl IntoView {
                     }}
                 </li>
             </ol>
-            <p class="quiet push">"Keep the app open while it downloads. If it’s interrupted, nothing is lost."</p>
+            <p class="quiet push">{advice}</p>
             <div class="row">
                 <Show
                     when=halted
@@ -146,6 +155,7 @@ mod tests {
             bytes_done: done,
             bytes_total: 1_100_000_000,
             bytes_per_sec: speed,
+            background: false,
             error: None,
         }
     }

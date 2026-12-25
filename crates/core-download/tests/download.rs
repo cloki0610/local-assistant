@@ -190,3 +190,20 @@ fn space_check_counts_the_spare_fifth_and_what_is_already_there() {
     assert_eq!(missing_space(&dest, 1000).unwrap(), None);
     assert!(missing_space(&dest, 1 << 60).unwrap().is_some());
 }
+
+#[test]
+fn it_waits_for_a_connection_it_may_use_and_carries_on() {
+    let server = serve(&[Reply::Whole, Reply::Whole]);
+    let case = Case::new("allowed", &server);
+    let allowed = Arc::new(Mutex::new(false));
+    let asked = allowed.clone();
+    let mut events = Vec::new();
+    let client = Client::new(move || *asked.lock().unwrap());
+    let result = client.download(&case.req, &StopToken::default(), &mut |e| {
+        *allowed.lock().unwrap() = true;
+        events.push(e);
+    });
+    assert_eq!(result.unwrap(), Outcome::Ready);
+    assert_eq!(events[0], Event::Waiting);
+    assert!(case.finished());
+}
