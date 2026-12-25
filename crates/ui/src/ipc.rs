@@ -44,10 +44,14 @@ pub async fn listen<T: DeserializeOwned + 'static>(event: &str, mut handler: imp
     handler.forget();
 }
 
+pub fn on_android() -> bool {
+    let agent = web_sys::window().and_then(|w| w.navigator().user_agent().ok());
+    agent.is_some_and(|a| a.contains("Android"))
+}
+
 /// Takes over the back button for the rest of the app's life. Only Android has one.
 pub async fn on_back_button(handler: impl FnMut() + 'static) {
-    let agent = web_sys::window().and_then(|w| w.navigator().user_agent().ok());
-    if !agent.is_some_and(|a| a.contains("Android")) {
+    if !on_android() {
         return;
     }
     let handler = Closure::new(handler);

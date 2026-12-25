@@ -800,10 +800,17 @@ impl Model {
             theme.track();
             apply();
         });
-        // Android's page can't see the phone's theme. It changes while the user
-        // is elsewhere, such as in the quick settings.
-        let _ = window_event_listener(leptos::ev::focus, move |_| apply());
-        let _ = window_event_listener(leptos::ev::visibilitychange, move |_| apply());
+        // Android tells the page neither the phone's theme nor that it changed.
+        if ipc::on_android() {
+            set_interval(
+                move || {
+                    if theme.get_untracked() == Some(Theme::System) && !document().hidden() {
+                        apply();
+                    }
+                },
+                Duration::from_secs(2),
+            );
+        }
     }
 }
 
