@@ -1,19 +1,20 @@
-//! What an agent means for a chat: its model, its prompt and its tools.
+//! What an agent or a skill means for a chat: its model, its prompt and its tools.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use api::{
-    AppError, ConfirmEvent, EVENT_CONFIRM, EVENT_TOOL_CALL, EVENT_TOOL_RESULT, ErrorCode, INSTRUCTION_CHARS,
-    MAX_SKILLS, NAME_CHARS, ToolCallEvent, ToolResultEvent, ToolUse,
+    AppError, ConfirmEvent, DESCRIPTION_CHARS, EVENT_CONFIRM, EVENT_TOOL_CALL, EVENT_TOOL_RESULT, ErrorCode,
+    INSTRUCTION_CHARS, MAX_SKILLS, MAX_STARTERS, NAME_CHARS, ToolCallEvent, ToolResultEvent, ToolUse,
 };
 use core_engine::{CancelToken, ToolCall, ToolSpec};
 use core_models::ToolCalling;
-use core_store::{Agent, AgentFields, InstalledModel};
+use core_store::{AgentFields, InstalledModel, Skill, SkillFields};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::settings;
 use crate::state::{AppState, lock, store_error};
 
 /// Tool results are cut here so that one can't push the chat out of the model's memory.
@@ -26,32 +27,52 @@ pub struct Setup {
     pub tools: Vec<ToolSpec>,
 }
 
+/// The id a skill goes by while it is tried out in the editor.
+const UNSAVED: &str = "unsaved";
+
+/// A chat with just a skill is answered like one with an agent that has only that skill.
+pub fn skill_alone(id: &str, fields: &SkillFields) -> AgentFields {
+    AgentFields {
+        model_id: fields.preferred_model.clone(),
+        skills: vec![id.to_owned()],
+        ..AgentFields::default()
+    }
+}
+
+/// How to try out a skill that isn't saved.
+pub fn setup_unsaved(state: &AppState, fields: SkillFields) -> Result<Setup, AppError> {
+    let agent = skill_alone(UNSAVED, &fields);
+    setup_with(state, &agent, vec![Skill { id: UNSAVED.into(), fields }])
+}
+
+pub fn setup(state: &AppState, agent: &AgentFields) -> Result<Setup, AppError> {
+    let skills = state.store().skills().map_err(store_error)?;
+    setup_with(state, agent, skills)
+}
+
 /// Uses the agent's model if it is on this phone, and the active one otherwise.
-pub fn setup(state: &AppState, agent: Option<&Agent>) -> Result<Setup, AppError> {
-    let store = state.store();
-    let mut installed = store.installed_models().map_err(store_error)?;
-    let wanted = agent.and_then(|a| a.fields.model_id.as_ref());
+fn setup_with(state: &AppState, agent: &AgentFields, skills: Vec<Skill>) -> Result<Setup, AppError> {
+    let mut installed = state.store().installed_models().map_err(store_error)?;
     let at = installed
         .iter()
-        .position(|m| Some(&m.id) == wanted)
+        .position(|m| Some(&m.id) == agent.model_id.as_ref())
         .or_else(|| installed.iter().position(|m| m.active))
         .ok_or_else(|| AppError::new(ErrorCode::NoModel, "Choose a model first."))?;
     let model = installed.swap_remove(at);
-    let Some(Agent { fields, .. }) = agent else {
-        return Ok(Setup { model, instructions: String::new(), tools: Vec::new() });
-    };
-    let skills = store.skills().map_err(store_error)?;
-    let tools = if can_call(state, &model.id) { core_skills::tools(fields, &skills) } else { Vec::new() };
-    Ok(Setup { model, instructions: core_skills::instructions(fields, &skills), tools })
+    let tools = if can_call(state, &model.id) { core_skills::tools(agent, &skills) } else { Vec::new() };
+    let for_all = settings::get(state)?.system_prompt;
+    let own = core_skills::instructions(agent, &skills);
+    let parts = [for_all.trim(), &own];
+    let instructions = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n");
+    Ok(Setup { model, instructions, tools })
 }
 
 fn can_call(state: &AppState, model_id: &str) -> bool {
-    state.catalog.get(model_id).is_some_and(|m| m.tool_calling != ToolCalling::None)
+    state.catalog().get(model_id).is_some_and(|m| m.tool_calling != ToolCalling::None)
 }
 
 pub fn prompt_percent(state: &AppState, fields: AgentFields) -> Result<u32, AppError> {
-    let agent = Agent { id: String::new(), fields };
-    let setup = setup(state, Some(&agent))?;
+    let setup = setup(state, &fields)?;
     let chars = core_engine::system_prompt(&setup.instructions, &setup.tools).chars().count();
     // About four characters to a token.
     Ok((chars as u32 / 4) * 100 / crate::models::context_tokens())
@@ -191,6 +212,46 @@ pub fn checked(fields: api::AgentFields) -> Result<AgentFields, AppError> {
         return Ok(from_api(fields));
     };
     Err(AppError::new(ErrorCode::Internal, problem))
+}
+
+pub fn checked_skill(f: api::SkillFields) -> Result<SkillFields, AppError> {
+    let name = f.name.trim().to_owned();
+    let problem = if name.is_empty() {
+        "Give the skill a name."
+    } else if name.chars().count() > NAME_CHARS {
+        "The name is too long."
+    } else if f.description.chars().count() > DESCRIPTION_CHARS {
+        "The description is too long."
+    } else if f.instructions.chars().count() > INSTRUCTION_CHARS {
+        "The instructions are too long."
+    } else if f.starters.len() > MAX_STARTERS {
+        "A skill can have up to 4 starter prompts."
+    } else {
+        return Ok(skill_from_api(api::SkillFields { name, ..f }));
+    };
+    Err(AppError::new(ErrorCode::Internal, problem))
+}
+
+pub fn skill_from_api(f: api::SkillFields) -> SkillFields {
+    SkillFields {
+        name: f.name,
+        description: f.description.trim().to_owned(),
+        instructions: f.instructions,
+        tools: f.tools,
+        preferred_model: f.preferred_model,
+        starters: f.starters.into_iter().filter(|s| !s.trim().is_empty()).collect(),
+    }
+}
+
+pub fn skill_to_api(f: SkillFields) -> api::SkillFields {
+    api::SkillFields {
+        name: f.name,
+        description: f.description,
+        instructions: f.instructions,
+        tools: f.tools,
+        preferred_model: f.preferred_model,
+        starters: f.starters,
+    }
 }
 
 pub fn from_api(f: api::AgentFields) -> AgentFields {

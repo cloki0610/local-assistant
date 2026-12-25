@@ -4,6 +4,7 @@ use api::{AppError, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
 
 #[wasm_bindgen]
 extern "C" {
@@ -15,8 +16,8 @@ extern "C" {
 }
 
 /// Tauri expects argument names in camelCase.
-pub async fn call<T: DeserializeOwned>(command: &str, args: &impl Serialize) -> Result<T, AppError> {
-    let args = serde_wasm_bindgen::to_value(args).map_err(internal)?;
+pub async fn call<T: DeserializeOwned>(command: &str, args: serde_json::Value) -> Result<T, AppError> {
+    let args = args.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(internal)?;
     match tauri_invoke(command, args).await {
         Ok(value) => serde_wasm_bindgen::from_value(value).map_err(internal),
         // Our commands reject with an AppError; Tauri itself rejects with a string.
@@ -38,6 +39,14 @@ pub async fn listen<T: DeserializeOwned + 'static>(event: &str, mut handler: imp
         leptos::logging::error!("can't listen to {event}: {e:?}");
     }
     handler.forget();
+}
+
+/// Reads a text file that comes with the page.
+pub async fn asset(name: &str) -> Option<String> {
+    let window = web_sys::window()?;
+    let response = JsFuture::from(window.fetch_with_str(name)).await.ok()?;
+    let text = response.dyn_into::<web_sys::Response>().ok()?.text().ok()?;
+    JsFuture::from(text).await.ok()?.as_string()
 }
 
 fn internal(e: impl std::fmt::Display) -> AppError {

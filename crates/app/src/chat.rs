@@ -3,56 +3,116 @@ use std::time::{Duration, Instant};
 
 use api::{
     AppError, ChatErrorEvent, DoneEvent, EVENT_CHAT_ERROR, EVENT_DONE, EVENT_TOKEN, ErrorCode, SendReceipt,
-    TokenEvent,
+    TRYOUT, TokenEvent,
 };
 use core_engine::{CancelToken, ChatMessage, GenParams, GenStats, Role};
+use core_store::{AgentFields, SkillFields, With};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::agents::{self, Setup};
-use crate::models;
 use crate::state::{AppState, engine_error, lock, store_error};
+use crate::{models, settings};
 
 const EMIT_EVERY: Duration = Duration::from_millis(50);
 const SAVE_EVERY: Duration = Duration::from_secs(1);
 
-/// Starts a new conversation if there is none yet, with the given agent.
+/// Starts a new conversation if there is none yet, with the given agent or skill.
 pub fn send(
     app: &AppHandle,
     conversation_id: Option<String>,
     agent_id: Option<String>,
+    skill_id: Option<String>,
     text: &str,
 ) -> Result<SendReceipt, AppError> {
     let state = app.state::<AppState>();
+    let text = checked(text)?;
+    let slot = Slot::claim(app)?;
+
+    let with = match (&agent_id, &skill_id) {
+        (Some(id), _) => With::Agent(id),
+        (None, Some(id)) => With::Skill(id),
+        (None, None) => With::Model,
+    };
+    let persona = match &conversation_id {
+        Some(id) => persona_of(&state, id)?,
+        None => persona(&state, with)?,
+    };
+    let setup = agents::setup(&state, &persona)?;
+
+    let receipt = {
+        let mut store = state.store();
+        let conversation_id = match conversation_id {
+            Some(id) => id,
+            None => store.create_conversation(text, &setup.model.id, with).map_err(store_error)?,
+        };
+        let (_, message_id) =
+            store.begin_turn(&conversation_id, text, &setup.model.id).map_err(store_error)?;
+        SendReceipt { conversation_id, message_id }
+    };
+    write(app, slot, setup, receipt)
+}
+
+/// Writes the last reply again.
+pub fn regenerate(app: &AppHandle, conversation_id: String) -> Result<SendReceipt, AppError> {
+    let state = app.state::<AppState>();
+    let slot = Slot::claim(app)?;
+    let setup = agents::setup(&state, &persona_of(&state, &conversation_id)?)?;
+    let message_id = state.store().begin_again(&conversation_id, &setup.model.id).map_err(store_error)?;
+    write(app, slot, setup, SendReceipt { conversation_id, message_id })
+}
+
+/// Answers one message with a skill as it is in the editor, without saving anything.
+/// The events carry [`TRYOUT`] as the message id.
+pub fn try_skill(app: &AppHandle, fields: SkillFields, text: &str) -> Result<(), AppError> {
+    let text = checked(text)?.to_owned();
+    let slot = Slot::claim(app)?;
+    let setup = agents::setup_unsaved(&app.state::<AppState>(), fields)?;
+    let ids = SendReceipt { conversation_id: String::new(), message_id: TRYOUT.into() };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let messages = vec![ChatMessage { role: Role::User, content: text }];
+        Reply::new(&app, slot, ids).write(setup, messages);
+    });
+    Ok(())
+}
+
+fn checked(text: &str) -> Result<&str, AppError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(AppError::new(ErrorCode::Internal, "The message is empty."));
     }
-    let slot = Slot::claim(app)?;
+    Ok(text)
+}
 
-    let agent = match (&conversation_id, agent_id) {
-        (Some(id), _) => state.store().conversation_agent(id).map_err(store_error)?,
-        (None, Some(id)) => state.store().agents().map_err(store_error)?.into_iter().find(|a| a.id == id),
-        (None, None) => None,
+fn persona(state: &AppState, with: With) -> Result<AgentFields, AppError> {
+    let store = state.store();
+    let found = match with {
+        With::Model => None,
+        With::Agent(id) => {
+            store.agents().map_err(store_error)?.into_iter().find(|a| a.id == id).map(|a| a.fields)
+        }
+        With::Skill(id) => {
+            let skills = store.skills().map_err(store_error)?;
+            skills.iter().find(|s| s.id == id).map(|s| agents::skill_alone(id, &s.fields))
+        }
     };
-    let setup = agents::setup(&state, agent.as_ref())?;
+    Ok(found.unwrap_or_default())
+}
 
-    let (history, receipt) = {
-        let mut store = state.store();
-        let conversation_id = match conversation_id {
-            Some(id) => id,
-            None => store
-                .create_conversation(text, &setup.model.id, agent.as_ref().map(|a| a.id.as_str()))
-                .map_err(store_error)?,
-        };
-        let (_, message_id) =
-            store.begin_turn(&conversation_id, text, &setup.model.id).map_err(store_error)?;
-        let history = store.messages(&conversation_id).map_err(store_error)?;
-        (history, SendReceipt { conversation_id, message_id })
-    };
+fn persona_of(state: &AppState, conversation_id: &str) -> Result<AgentFields, AppError> {
+    let store = state.store();
+    if let Some(agent) = store.conversation_agent(conversation_id).map_err(store_error)? {
+        return Ok(agent.fields);
+    }
+    let skill = store.conversation_skill(conversation_id).map_err(store_error)?;
+    Ok(skill.map(|s| agents::skill_alone(&s.id, &s.fields)).unwrap_or_default())
+}
+
+fn write(app: &AppHandle, slot: Slot, setup: Setup, ids: SendReceipt) -> Result<SendReceipt, AppError> {
+    let history = app.state::<AppState>().store().messages(&ids.conversation_id).map_err(store_error)?;
     let messages = for_model(history, !setup.tools.is_empty());
-
     let app = app.clone();
-    let ids = receipt.clone();
+    let receipt = ids.clone();
     std::thread::spawn(move || Reply::new(&app, slot, ids).write(setup, messages));
     Ok(receipt)
 }
@@ -104,12 +164,12 @@ impl<'a> Reply<'a> {
         let Self { app, slot, ids, text, .. } = self;
         let stats = result.as_ref().cloned().unwrap_or_default();
         let stopped = stats.stopped || result.is_err();
-        let saved = app.state::<AppState>().store().finish_reply(
-            &ids.message_id,
-            &text,
-            stats.output_tokens,
-            stopped,
-        );
+        let state = app.state::<AppState>();
+        let saved = if ids.message_id == TRYOUT {
+            Ok(())
+        } else {
+            state.store().finish_reply(&ids.message_id, &text, stats.output_tokens, stopped)
+        };
         // Free the slot before the UI hears that it may send again.
         drop(slot);
 
@@ -136,8 +196,14 @@ impl<'a> Reply<'a> {
     fn generate(&mut self, setup: Setup, mut messages: Vec<ChatMessage>) -> Result<GenStats, AppError> {
         let state = self.app.state::<AppState>();
         models::ensure_loaded(self.app, &setup.model)?;
-        let mut params =
-            GenParams { system_prompt: setup.instructions, tools: setup.tools, ..GenParams::default() };
+        let chosen = settings::get(&state)?;
+        let mut params = GenParams {
+            system_prompt: setup.instructions,
+            tools: setup.tools,
+            temperature: chosen.temperature,
+            max_tokens: chosen.max_tokens,
+            ..GenParams::default()
+        };
         let mut output_tokens = 0;
         for calls_left in (0..=core_skills::MAX_CALLS).rev() {
             params.may_call = calls_left > 0;

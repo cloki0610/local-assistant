@@ -15,6 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # - picks up model files copied into the models folder by hand, without checking them
 # - `CATALOG` replaces the model catalog with another file
 # - `HF_ENDPOINT` replaces https://huggingface.co
+# - `FILES` is a folder that files are saved to and opened from, without asking
 testing = []
 
 [build-dependencies]
@@ -24,6 +25,7 @@ tauri-build = { version = "2", features = [] }
 api.workspace = true
 core-download.workspace = true
 core-engine.workspace = true
+core-export.workspace = true
 core-models.workspace = true
 core-skills.workspace = true
 core-store.workspace = true
@@ -31,3 +33,7 @@ platform.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-opener = "2"

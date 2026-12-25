@@ -14,6 +14,8 @@ pub const EVENT_CONFIRM: &str = "chat://confirm_request";
 /// Carries a whole [`Download`], on every change of state and at most 4 times a second.
 pub const EVENT_DOWNLOAD: &str = "download://changed";
 pub const EVENT_ENGINE_STATE: &str = "engine://state";
+/// The model list was refreshed. Carries nothing.
+pub const EVENT_CATALOG: &str = "catalog://changed";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,6 +39,8 @@ pub struct CatalogItem {
     pub installed: bool,
     pub active: bool,
     pub tool_calling: ToolCalling,
+    /// Found on Hugging Face by the user, rather than on our list.
+    pub found: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,19 +135,89 @@ pub struct Agent {
     pub fields: AgentFields,
 }
 
+pub const MAX_STARTERS: usize = 4;
+pub const DESCRIPTION_CHARS: usize = 80;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SkillFields {
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    /// Ids of [`Tool`]s.
+    pub tools: Vec<String>,
+    pub preferred_model: Option<String>,
+    /// Messages to start a chat with.
+    pub starters: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Skill {
     pub id: String,
-    pub name: String,
-    pub description: String,
-    /// Ids of [`Tool`]s.
-    pub tools: Vec<String>,
+    pub fields: SkillFields,
+}
+
+/// The message id in events about a skill being tried out in the editor. Nothing of it is saved.
+pub const TRYOUT: &str = "tryout";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+pub const MAX_TEMPERATURE: f32 = 1.5;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    /// Instructions for every chat.
+    pub system_prompt: String,
+    pub temperature: f32,
+    /// Longest reply, in tokens.
+    pub max_tokens: u32,
+    pub wifi_only: bool,
+    pub theme: Theme,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    Markdown,
+    Pdf,
+    Excel,
+}
+
+/// A repository on Hugging Face with models this app may use.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Repo {
+    pub id: String,
+    pub license: String,
+    pub downloads: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RepoFile {
+    pub file: String,
+    pub quant: String,
+    pub size_bytes: u64,
+    pub fit: Fit,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tool {
     pub id: String,
     pub name: String,
+    pub about: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -153,6 +227,7 @@ pub struct ConversationSummary {
     pub last_message: String,
     pub updated_at: i64,
     pub agent_id: Option<String>,
+    pub skill_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +277,10 @@ pub enum ErrorCode {
     OutOfMemory,
     #[serde(rename = "E-CONTEXT")]
     Context,
+    #[serde(rename = "E-NETWORK")]
+    Network,
+    #[serde(rename = "E-EXPORT")]
+    Export,
     #[serde(rename = "E-BUSY")]
     Busy,
     #[serde(rename = "E-NO-MODEL")]

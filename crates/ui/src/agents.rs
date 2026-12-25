@@ -8,10 +8,10 @@ use leptos::task::spawn_local;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::{Model, Screen};
-use crate::chat::Problem;
 use crate::dialog::Dialog;
 use crate::icons::{self, Icon};
-use crate::setup::gigabytes;
+use crate::page::{Page, Switch, flip};
+use crate::text::{count, gigabytes, thousands};
 
 const ABOUT: &str =
     "An agent is your own assistant. Give it instructions, a model and skills, then chat with it any time.";
@@ -23,15 +23,7 @@ pub fn Agents() -> impl IntoView {
     let model = expect_context::<Model>();
     let any = move || model.agents.with(|a| !a.is_empty());
     view! {
-        <div class="screen">
-            <header class="bar">
-                <button class="icon" aria-label="Back" on:click=move |_| model.screen.set(Screen::Chat)>
-                    <Icon path=icons::BACK />
-                </button>
-                <h1>"Agents"</h1>
-                <span class="icon"></span>
-            </header>
-            <main class="scroll agents">
+        <Page title="Agents">
                 <Show
                     when=any
                     fallback=|| {
@@ -48,13 +40,11 @@ pub fn Agents() -> impl IntoView {
                     {move || model.agents.get().into_iter().map(|agent| view! { <Row agent /> }).collect_view()}
                     <p class="detail">"Tap an agent to change it."</p>
                 </Show>
-                {move || model.error.get().map(|error| view! { <Problem error /> })}
                 <button class="primary large push" on:click=move |_| model.edit(None)>
                     <Icon path=icons::PLUS size=20 />
                     "New agent"
                 </button>
-            </main>
-        </div>
+        </Page>
     }
 }
 
@@ -94,18 +84,13 @@ fn Row(agent: Agent) -> impl IntoView {
 fn summary(fields: &AgentFields, skills: &[Skill]) -> String {
     let from_skills = tools_of(&fields.skills, skills);
     let extra = fields.extra_tools.iter().filter(|t| !from_skills.contains(t)).count();
-    let count = |n: usize, what: &str| match n {
-        0 => None,
-        1 => Some(format!("1 {what}")),
-        n => Some(format!("{n} {what}s")),
-    };
-    let parts = [count(fields.skills.len(), "skill"), count(extra, "extra tool")];
-    let parts = parts.into_iter().flatten().collect::<Vec<_>>();
+    let parts = [(fields.skills.len(), "skill"), (extra, "extra tool")];
+    let parts = parts.into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| count(n, what)).collect::<Vec<_>>();
     if parts.is_empty() { "Instructions only".into() } else { parts.join(", ") }
 }
 
 fn tools_of(chosen: &[String], skills: &[Skill]) -> Vec<String> {
-    skills.iter().filter(|s| chosen.contains(&s.id)).flat_map(|s| s.tools.iter().cloned()).collect()
+    skills.iter().filter(|s| chosen.contains(&s.id)).flat_map(|s| s.fields.tools.iter().cloned()).collect()
 }
 
 /// Shown over any screen when an agent's model isn't on this phone.
@@ -188,7 +173,7 @@ pub fn NeedsModel() -> impl IntoView {
                                 class="primary large"
                                 on:click=move |_| {
                                     close();
-                                    model.screen.set(Screen::Picker);
+                                    model.go(Screen::Picker);
                                 }
                             >
                                 "Choose a model"
@@ -267,22 +252,23 @@ pub fn AgentEditor() -> impl IntoView {
     };
     let skill_row = move |skill: Skill| {
         let uses = model.tools.with(|all| {
-            let names = all.iter().filter(|t| skill.tools.contains(&t.id)).map(|t| t.name.to_lowercase());
+            let names =
+                all.iter().filter(|t| skill.fields.tools.contains(&t.id)).map(|t| t.name.to_lowercase());
             names.collect::<Vec<_>>().join(", ")
         });
         let id = skill.id;
         view! {
             <div class="line">
-                <Icon path=icons::PEN />
+                <Icon path=icons::of_skill(&skill.fields) />
                 <span class="grow">
-                    <span class="name">{skill.name.clone()}</span>
+                    <span class="name">{skill.fields.name.clone()}</span>
                     <span class="detail">
-                        {if uses.is_empty() { skill.description } else { format!("Uses {uses}") }}
+                        {if uses.is_empty() { skill.fields.description } else { format!("Uses {uses}") }}
                     </span>
                 </span>
                 <button
                     class="icon quiet"
-                    aria-label=format!("Remove {}", skill.name)
+                    aria-label=format!("Remove {}", skill.fields.name)
                     on:click=move |_| fields.update(|f| f.skills.retain(|s| *s != id))
                 >
                     <Icon path=icons::CLOSE size=20 />
@@ -296,13 +282,7 @@ pub fn AgentEditor() -> impl IntoView {
         let from_skill = move || {
             id.with_value(|id| fields.with(|f| model.skills.with(|s| tools_of(&f.skills, s).contains(id))))
         };
-        let toggle = move |_| {
-            let id = id.get_value();
-            fields.update(|f| match f.extra_tools.iter().position(|t| *t == id) {
-                Some(at) => drop(f.extra_tools.remove(at)),
-                None => f.extra_tools.push(id),
-            });
-        };
+        let toggle = move || id.with_value(|id| fields.update(|f| flip(&mut f.extra_tools, id)));
         let name = tool.name.clone();
         let state = move || {
             if !can_call() {
@@ -310,18 +290,7 @@ pub fn AgentEditor() -> impl IntoView {
             } else if from_skill() {
                 view! { <span class="detail">"From a skill"</span> }.into_any()
             } else {
-                view! {
-                    <button
-                        class="switch"
-                        role="switch"
-                        aria-label=name.clone()
-                        aria-checked=move || on().to_string()
-                        on:click=toggle
-                    >
-                        <i></i>
-                    </button>
-                }
-                .into_any()
+                view! { <Switch label=name.clone() on=Signal::derive(on) toggle /> }.into_any()
             }
         };
         view! {
@@ -334,16 +303,11 @@ pub fn AgentEditor() -> impl IntoView {
     };
 
     view! {
-        <div class="screen">
-            <header class="bar">
-                <button class="icon" aria-label="Back" on:click=move |_| model.close_editor()>
-                    <Icon path=icons::BACK />
-                </button>
-                <h1>{if is_new { "New agent" } else { "Edit agent" }}</h1>
-                <button class="link" disabled=move || !can_save() on:click=save>"Save"</button>
-            </header>
-            <main class="scroll editor">
-                {move || model.error.get().map(|error| view! { <Problem error /> })}
+        <Page
+            title=if is_new { "New agent" } else { "Edit agent" }
+            class="editor"
+            action=move || view! { <button class="link" disabled=move || !can_save() on:click=save>"Save"</button> }
+        >
                 <div class="row">
                     <label>
                         <span class="label">"Icon"</span>
@@ -441,8 +405,7 @@ pub fn AgentEditor() -> impl IntoView {
                             </button>
                         }
                     })}
-            </main>
-        </div>
+        </Page>
         {move || {
             let close = move || asking.set(None);
             asking
@@ -496,14 +459,14 @@ pub fn AgentEditor() -> impl IntoView {
     .into_any()
 }
 
-fn tools_note(m: CatalogItem) -> Option<impl IntoView> {
+pub fn tools_note(m: CatalogItem) -> Option<impl IntoView> {
     let text = match m.tool_calling {
         ToolCalling::Native => return None,
         ToolCalling::Basic => {
             format!("{} manages one simple tool call at a time. Harder tasks may fail.", m.name)
         }
         ToolCalling::None => format!(
-            "{} can’t use tools. This agent will follow its instructions only. To use tools, choose a larger model.",
+            "{} can’t use tools. It will follow the instructions only. To use tools, choose a larger model.",
             m.name
         ),
     };
@@ -525,13 +488,7 @@ fn ChooseSkills(
         let id = StoredValue::new(skill.id);
         let on = move || id.with_value(|id| fields.with(|f| f.skills.contains(id)));
         let full = move || !on() && fields.with(|f| f.skills.len() >= MAX_SKILLS);
-        let toggle = move |_| {
-            let id = id.get_value();
-            fields.update(|f| match f.skills.iter().position(|s| *s == id) {
-                Some(at) => drop(f.skills.remove(at)),
-                None => f.skills.push(id),
-            });
-        };
+        let toggle = move |_| id.with_value(|id| fields.update(|f| flip(&mut f.skills, id)));
         view! {
             <button
                 class="pick"
@@ -541,8 +498,8 @@ fn ChooseSkills(
                 on:click=toggle
             >
                 <span class="grow">
-                    <span class="name">{skill.name}</span>
-                    <span class="detail">{skill.description}</span>
+                    <span class="name">{skill.fields.name}</span>
+                    <span class="detail">{skill.fields.description}</span>
                 </span>
                 <i class="box">{move || on().then(|| view! { <Icon path=icons::CHECK size=18 /> })}</i>
             </button>
@@ -557,21 +514,20 @@ fn ChooseSkills(
     }
 }
 
-fn thousands(n: usize) -> String {
-    if n < 1000 { n.to_string() } else { format!("{},{:03}", n / 1000, n % 1000) }
-}
-
 #[cfg(test)]
 mod tests {
+    use api::SkillFields;
+
     use super::*;
 
     #[test]
     fn the_summary_counts_a_tool_only_if_no_skill_brings_it() {
         let skill = |id: &str, tools: &[&str]| Skill {
             id: id.into(),
-            name: String::new(),
-            description: String::new(),
-            tools: tools.iter().map(|t| t.to_string()).collect(),
+            fields: SkillFields {
+                tools: tools.iter().map(|t| t.to_string()).collect(),
+                ..Default::default()
+            },
         };
         let skills = [skill("sums", &["calculator"]), skill("notes", &["notes"])];
         let list = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -585,6 +541,5 @@ mod tests {
             summary(&agent(&["sums", "notes"], &["calculator", "date_time"]), &skills),
             "2 skills, 1 extra tool"
         );
-        assert_eq!(thousands(4000), "4,000");
     }
 }

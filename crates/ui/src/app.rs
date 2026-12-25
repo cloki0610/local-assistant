@@ -1,13 +1,18 @@
 use api::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::Serialize;
+use serde_json::{Value, json};
+use std::time::Duration;
 
 use crate::agents::{AgentEditor, Agents, NeedsModel};
 use crate::chat::Chat;
 use crate::download::DownloadScreen;
+use crate::export::ExportSheet;
 use crate::ipc;
+use crate::models::{Browse, Models, NewModel};
+use crate::settings::{About, Licenses, SettingsScreen};
 use crate::setup::{Picker, Welcome};
+use crate::skills::{Notes, SkillEditor, Skills};
 
 /// Placeholder until the app has a name.
 pub const APP_NAME: &str = "Local Assistant";
@@ -21,10 +26,18 @@ pub enum Screen {
     Chat,
     Agents,
     AgentEditor,
+    Models,
+    Browse,
+    Skills,
+    SkillEditor,
+    Notes,
+    Settings,
+    About,
+    Licenses,
 }
 
 /// The reply being written. It keeps going if the user opens another chat.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Reply {
     /// Unknown until the core has answered `chat_send`. Text can arrive before that.
     pub message_id: Option<String>,
@@ -33,132 +46,178 @@ pub struct Reply {
     pub tools: Vec<ToolUse>,
     /// Set while a tool waits for the user.
     pub question: Option<ConfirmEvent>,
+    /// Only for a skill being tried out: a finished reply in a chat comes from the store.
+    pub done: bool,
 }
 
-/// The agent open in the editor.
+/// The agent or skill open in the editor.
 #[derive(Clone)]
-pub struct Editing {
+pub struct Editing<T> {
     /// `None` for a new one.
     pub id: Option<String>,
-    pub fields: AgentFields,
-    pub back: Screen,
+    pub fields: T,
 }
 
 #[derive(Clone, Copy)]
 pub struct Model {
     pub screen: RwSignal<Screen>,
+    /// The screens to go back to.
+    trail: RwSignal<Vec<Screen>>,
+    pub drawer: RwSignal<bool>,
+    /// How to close each open dialog, the top one last.
+    pub dialogs: RwSignal<Vec<Callback<()>>>,
     pub catalog: RwSignal<Option<Catalog>>,
     /// Unfinished downloads.
     pub downloads: RwSignal<Vec<Download>>,
     /// The model the download screen is about.
     pub fetching: RwSignal<String>,
+    /// A model that just arrived while another one is in use.
+    pub arrived: RwSignal<Option<String>>,
+    /// The model that is being loaded to be used from now on.
+    pub switching: RwSignal<Option<String>>,
     pub engine: RwSignal<EngineState>,
     pub conversations: RwSignal<Vec<ConversationSummary>>,
     /// The open conversation, or `None` for a new one that has no message yet.
     pub open: RwSignal<Option<String>>,
     /// The agent of the open conversation.
     pub agent: RwSignal<Option<String>>,
+    /// The skill of the open conversation.
+    pub skill: RwSignal<Option<String>>,
     pub agents: RwSignal<Vec<Agent>>,
     pub skills: RwSignal<Vec<Skill>>,
     pub tools: RwSignal<Vec<Tool>>,
-    pub editing: RwSignal<Option<Editing>>,
+    pub notes: RwSignal<Vec<Note>>,
+    pub editing: RwSignal<Option<Editing<AgentFields>>>,
+    pub editing_skill: RwSignal<Option<Editing<SkillFields>>>,
     /// The agent the user wants to chat with, but whose model isn't here.
     pub needs_model: RwSignal<Option<Agent>>,
     pub messages: RwSignal<Vec<Message>>,
     pub reply: RwSignal<Option<Reply>>,
+    /// The answer of a skill being tried out in the editor.
+    pub tryout: RwSignal<Option<Reply>>,
+    /// The message being typed.
+    pub draft: RwSignal<String>,
+    pub settings: RwSignal<Option<Settings>>,
+    /// The conversations to export, while the user chooses a format.
+    pub exporting: RwSignal<Option<Vec<String>>>,
+    last_export: RwSignal<Vec<String>>,
     pub error: RwSignal<Option<AppError>>,
-}
-
-#[derive(Serialize)]
-struct NoArgs {}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ModelArgs<'a> {
-    model_id: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConversationArgs<'a> {
-    conversation_id: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SendArgs<'a> {
-    conversation_id: Option<&'a str>,
-    agent_id: Option<&'a str>,
-    text: &'a str,
-}
-
-#[derive(Serialize)]
-struct ConfirmArgs {
-    #[serde(rename = "callId")]
-    call_id: String,
-    allow: bool,
-}
-
-#[derive(Serialize)]
-struct FieldsArgs<'a> {
-    fields: &'a AgentFields,
-}
-
-#[derive(Serialize)]
-struct AgentArgs {
-    agent: Agent,
-}
-
-#[derive(Serialize)]
-struct AgentIdArgs<'a> {
-    #[serde(rename = "agentId")]
-    agent_id: &'a str,
+    /// Said briefly at the bottom of the screen, such as "Copied".
+    pub toast: RwSignal<Option<String>>,
 }
 
 impl Model {
     fn new() -> Self {
         Self {
             screen: RwSignal::new(Screen::Starting),
+            trail: RwSignal::new(Vec::new()),
+            drawer: RwSignal::new(false),
+            dialogs: RwSignal::new(Vec::new()),
             catalog: RwSignal::new(None),
             downloads: RwSignal::new(Vec::new()),
             fetching: RwSignal::new(String::new()),
+            arrived: RwSignal::new(None),
+            switching: RwSignal::new(None),
             engine: RwSignal::new(EngineState { status: EngineStatus::Unloaded, error: None }),
             conversations: RwSignal::new(Vec::new()),
             open: RwSignal::new(None),
             agent: RwSignal::new(None),
+            skill: RwSignal::new(None),
             agents: RwSignal::new(Vec::new()),
             skills: RwSignal::new(Vec::new()),
             tools: RwSignal::new(Vec::new()),
+            notes: RwSignal::new(Vec::new()),
             editing: RwSignal::new(None),
+            editing_skill: RwSignal::new(None),
             needs_model: RwSignal::new(None),
             messages: RwSignal::new(Vec::new()),
             reply: RwSignal::new(None),
+            tryout: RwSignal::new(None),
+            draft: RwSignal::new(String::new()),
+            settings: RwSignal::new(None),
+            exporting: RwSignal::new(None),
+            last_export: RwSignal::new(Vec::new()),
             error: RwSignal::new(None),
+            toast: RwSignal::new(None),
         }
     }
 
-    pub fn active_model(self) -> Option<CatalogItem> {
-        self.catalog.with(|c| c.as_ref()?.models.iter().find(|m| m.active).cloned())
+    // Getting around
+
+    pub fn go(self, screen: Screen) {
+        self.error.set(None);
+        self.drawer.set(false);
+        self.trail.update(|t| t.push(self.screen.get_untracked()));
+        self.screen.set(screen);
     }
 
-    pub fn catalog_model(self, id: &str) -> Option<CatalogItem> {
-        self.catalog.with(|c| c.as_ref()?.models.iter().find(|m| m.id == id).cloned())
+    pub fn back(self) {
+        self.error.set(None);
+        match self.trail.try_update(Vec::pop).flatten() {
+            Some(screen) => self.screen.set(screen),
+            None => self.home(),
+        }
     }
 
-    /// The agent of the open conversation.
-    pub fn open_agent(self) -> Option<Agent> {
-        let id = self.agent.get()?;
-        self.agents.with(|list| list.iter().find(|a| a.id == id).cloned())
+    /// The chat, or the welcome page if there is no model to chat with and none on its way.
+    pub fn home(self) {
+        self.error.set(None);
+        self.trail.set(Vec::new());
+        let ready = self.any_installed() || self.downloads.with_untracked(|d| !d.is_empty());
+        self.screen.set(if ready { Screen::Chat } else { Screen::Welcome });
     }
 
-    /// The model that answers in the open conversation: the agent's if it is on
-    /// this phone, and the active one otherwise.
-    pub fn answering_model(self) -> Option<CatalogItem> {
-        self.open_agent()
-            .and_then(|a| self.catalog_model(&a.fields.model_id?))
-            .filter(|m| m.installed)
-            .or_else(|| self.active_model())
+    /// Whether the phone's back button has something to do inside the app.
+    fn can_go_back(self) -> bool {
+        self.drawer.get()
+            || self.dialogs.with(|d| !d.is_empty())
+            || !matches!(self.screen.get(), Screen::Starting | Screen::Welcome | Screen::Chat)
     }
+
+    /// The phone's back button moves back in the page's history. One entry in
+    /// it stands for "there is something to go back from".
+    fn follow_back_button(self) {
+        let entry = StoredValue::new(false);
+        let add = move || {
+            let history = window().history();
+            if history.is_ok_and(|h| h.push_state_with_url(&wasm_bindgen::JsValue::NULL, "", None).is_ok()) {
+                entry.set_value(true);
+            }
+        };
+        Effect::new(move |_| {
+            if self.can_go_back() && !entry.get_value() {
+                add();
+            }
+        });
+        let _ = window_event_listener(leptos::ev::popstate, move |_| {
+            entry.set_value(false);
+            if let Some(close) = self.dialogs.with_untracked(|d| d.last().copied()) {
+                close.run(());
+            } else if self.drawer.get_untracked() {
+                self.drawer.set(false);
+            } else if untrack(move || self.can_go_back()) {
+                self.back();
+            }
+            if untrack(move || self.can_go_back()) {
+                add();
+            }
+        });
+    }
+
+    pub fn say(self, text: impl Into<String>) {
+        let text = Some(text.into());
+        self.toast.set(text.clone());
+        set_timeout(
+            move || {
+                if self.toast.get_untracked() == text {
+                    self.toast.set(None);
+                }
+            },
+            Duration::from_secs(3),
+        );
+    }
+
+    // Calling the core
 
     /// Puts the result in place, or shows what went wrong.
     fn take<T>(self, result: Result<T, AppError>, then: impl FnOnce(T)) {
@@ -168,9 +227,18 @@ impl Model {
         }
     }
 
+    /// Runs a command whose result shows up elsewhere.
+    fn run(self, command: &'static str, args: Value) {
+        self.error.set(None);
+        spawn_local(async move { self.take(ipc::call::<()>(command, args).await, |()| {}) });
+    }
+
     async fn start(self) {
         ipc::listen(EVENT_ENGINE_STATE, move |s| self.engine.set(s)).await;
-        ipc::listen(EVENT_TOKEN, move |t: TokenEvent| self.on_token(t)).await;
+        ipc::listen(EVENT_TOKEN, move |t: TokenEvent| {
+            self.on_reply(&t.message_id, |r| r.text.push_str(&t.text));
+        })
+        .await;
         ipc::listen(EVENT_DONE, move |d: DoneEvent| self.on_finished(&d.message_id)).await;
         ipc::listen(EVENT_CHAT_ERROR, move |e: ChatErrorEvent| {
             self.on_finished(&e.message_id);
@@ -196,34 +264,131 @@ impl Model {
         })
         .await;
         ipc::listen(EVENT_DOWNLOAD, move |d| self.on_download(d)).await;
+        ipc::listen(EVENT_CATALOG, move |()| spawn_local(self.refresh_catalog())).await;
         // Asked after listening, so a change in between isn't missed.
-        self.take(ipc::call("engine_state", &NoArgs {}).await, |s| self.engine.set(s));
-        self.take(ipc::call("skills_list", &NoArgs {}).await, |s| self.skills.set(s));
-        self.take(ipc::call("tools_list", &NoArgs {}).await, |t| self.tools.set(t));
+        self.take(ipc::call("engine_state", json!({})).await, |s| self.engine.set(s));
+        self.take(ipc::call("settings_get", json!({})).await, |s| self.settings.set(Some(s)));
+        self.take(ipc::call("tools_list", json!({})).await, |t| self.tools.set(t));
+        self.refresh_skills().await;
         self.refresh_agents().await;
         self.refresh_conversations().await;
         self.refresh_catalog().await;
-        self.take(ipc::call("downloads_list", &NoArgs {}).await, |d: Vec<Download>| self.downloads.set(d));
-        self.screen.set(if self.active_model().is_some() {
-            Screen::Chat
-        } else if let Some(id) = self.downloads.with_untracked(|d| Some(d.first()?.model_id.clone())) {
-            self.fetching.set(id);
-            Screen::Download
-        } else {
-            Screen::Welcome
+        self.take(ipc::call("downloads_list", json!({})).await, |d: Vec<Download>| self.downloads.set(d));
+        self.home();
+        if !self.any_installed()
+            && let Some(id) = self.downloads.with_untracked(|d| Some(d.first()?.model_id.clone()))
+        {
+            self.show_download(id);
+        }
+        self.follow_back_button();
+        let _ = window_event_listener(leptos::ev::visibilitychange, move |_| {
+            let visible = !document().hidden();
+            spawn_local(async move {
+                let _ = ipc::call::<()>("app_visible", json!({ "visible": visible })).await;
+            });
         });
     }
 
     async fn refresh_catalog(self) {
-        self.take(ipc::call("catalog_list", &NoArgs {}).await, |c| self.catalog.set(Some(c)));
+        self.take(ipc::call("catalog_list", json!({})).await, |c| self.catalog.set(Some(c)));
     }
 
     async fn refresh_conversations(self) {
-        self.take(ipc::call("conversations_list", &NoArgs {}).await, |c| self.conversations.set(c));
+        self.take(ipc::call("conversations_list", json!({})).await, |c| self.conversations.set(c));
     }
 
     async fn refresh_agents(self) {
-        self.take(ipc::call("agents_list", &NoArgs {}).await, |a| self.agents.set(a));
+        self.take(ipc::call("agents_list", json!({})).await, |a| self.agents.set(a));
+    }
+
+    async fn refresh_skills(self) {
+        self.take(ipc::call("skills_list", json!({})).await, |s| self.skills.set(s));
+    }
+
+    pub fn load_notes(self) {
+        spawn_local(
+            async move { self.take(ipc::call("notes_list", json!({})).await, |n| self.notes.set(n)) },
+        );
+    }
+
+    pub fn delete_note(self, id: String) {
+        spawn_local(async move {
+            self.take(ipc::call("note_delete", json!({ "noteId": id })).await, |()| {
+                self.notes.update(|n| n.retain(|n| n.id != id));
+                self.say("Note deleted");
+            });
+        });
+    }
+
+    // Models
+
+    pub fn installed_models(self) -> Vec<CatalogItem> {
+        self.catalog.with(|c| c.iter().flat_map(|c| &c.models).filter(|m| m.installed).cloned().collect())
+    }
+
+    fn any_installed(self) -> bool {
+        untrack(move || !self.installed_models().is_empty())
+    }
+
+    pub fn active_model(self) -> Option<CatalogItem> {
+        self.catalog.with(|c| c.as_ref()?.models.iter().find(|m| m.active).cloned())
+    }
+
+    pub fn catalog_model(self, id: &str) -> Option<CatalogItem> {
+        self.catalog.with(|c| c.as_ref()?.models.iter().find(|m| m.id == id).cloned())
+    }
+
+    /// The agent of the open conversation.
+    pub fn open_agent(self) -> Option<Agent> {
+        let id = self.agent.get()?;
+        self.agents.with(|list| list.iter().find(|a| a.id == id).cloned())
+    }
+
+    /// The skill of the open conversation.
+    pub fn open_skill(self) -> Option<Skill> {
+        let id = self.skill.get()?;
+        self.skills.with(|list| list.iter().find(|s| s.id == id).cloned())
+    }
+
+    /// The model that answers in the open conversation: the one its agent or
+    /// skill asks for if it is on this phone, and the active one otherwise.
+    pub fn answering_model(self) -> Option<CatalogItem> {
+        let wanted = match self.open_agent() {
+            Some(agent) => agent.fields.model_id,
+            None => self.open_skill().and_then(|s| s.fields.preferred_model),
+        };
+        wanted.and_then(|id| self.catalog_model(&id)).filter(|m| m.installed).or_else(|| self.active_model())
+    }
+
+    pub fn use_model(self, id: String) {
+        self.error.set(None);
+        self.switching.set(Some(id.clone()));
+        spawn_local(async move {
+            let result = ipc::call("model_set_active", json!({ "modelId": id })).await;
+            self.refresh_catalog().await;
+            self.switching.set(None);
+            self.take(result, |()| {});
+        });
+    }
+
+    pub fn delete_model(self, id: String) {
+        self.error.set(None);
+        spawn_local(async move {
+            let result = ipc::call::<u64>("model_delete", json!({ "modelId": id })).await;
+            self.refresh_catalog().await;
+            self.take(result, |freed| self.say(format!("Freed {}", crate::text::gigabytes(freed))));
+        });
+    }
+
+    /// Deletes the damaged model of the open chat and downloads it again.
+    pub fn replace_model(self) {
+        self.error.set(None);
+        let Some(model) = untrack(move || self.answering_model()) else { return };
+        spawn_local(async move {
+            let result = ipc::call("model_replace", json!({ "modelId": model.id })).await;
+            self.refresh_catalog().await;
+            self.take(result, |()| self.show_download(model.id));
+        });
     }
 
     fn on_download(self, d: Download) {
@@ -232,20 +397,26 @@ impl Model {
         match d.state {
             DownloadState::Ready => {
                 // Only the first model goes into use by itself.
-                let first = self.active_model().is_none();
+                let first = !self.any_installed();
                 spawn_local(async move {
                     self.refresh_catalog().await;
                     self.downloads.update(|list| list.retain(|x| x.model_id != d.model_id));
                     if shown {
-                        self.screen.set(if first { Screen::Chat } else { Screen::Picker });
+                        self.home();
+                        if !first {
+                            self.go(Screen::Models);
+                        }
+                    }
+                    if !first {
+                        self.arrived.set(Some(d.model_id));
                     }
                 });
             }
             DownloadState::Cancelled => {
-                if shown {
-                    self.screen.set(Screen::Picker);
-                }
                 self.downloads.update(|list| list.retain(|x| x.model_id != d.model_id));
+                if shown {
+                    self.back();
+                }
             }
             _ => self.downloads.update(|list| match list.iter_mut().find(|x| x.model_id == d.model_id) {
                 Some(old) => *old = d,
@@ -259,34 +430,34 @@ impl Model {
     }
 
     pub fn show_download(self, id: String) {
-        self.error.set(None);
         self.fetching.set(id);
-        self.screen.set(Screen::Download);
+        self.go(Screen::Download);
     }
 
     pub fn start_download(self, id: String) {
         self.error.set(None);
         spawn_local(async move {
-            let result = ipc::call::<()>("download_start", &ModelArgs { model_id: &id }).await;
-            self.take(result, |()| self.show_download(id.clone()));
+            let result = ipc::call("download_start", json!({ "modelId": id })).await;
+            self.take(result, |()| self.show_download(id));
         });
+    }
+
+    pub async fn download_found(self, repo: String, file: String) {
+        let result = ipc::call("hf_download", json!({ "repo": repo, "file": file })).await;
+        self.refresh_catalog().await;
+        self.take(result, |id| self.show_download(id));
     }
 
     /// Runs `download_pause`, `download_resume` or `download_cancel`.
     pub fn change_download(self, command: &'static str) {
-        self.error.set(None);
-        let id = self.fetching.get_untracked();
-        spawn_local(async move {
-            self.take(ipc::call::<()>(command, &ModelArgs { model_id: &id }).await, |()| {});
-        });
+        self.run(command, json!({ "modelId": self.fetching.get_untracked() }));
     }
 
-    fn on_token(self, t: TokenEvent) {
-        self.on_reply(&t.message_id, |r| r.text.push_str(&t.text));
-    }
+    // Chatting
 
     fn on_reply(self, message_id: &str, change: impl FnOnce(&mut Reply)) {
-        self.reply.update(|reply| {
+        let which = if message_id == TRYOUT { self.tryout } else { self.reply };
+        which.update(|reply| {
             if let Some(r) = reply
                 && r.message_id.get_or_insert_with(|| message_id.to_owned()) == message_id
             {
@@ -296,14 +467,24 @@ impl Model {
     }
 
     pub fn answer_question(self, call_id: String, allow: bool) {
-        self.reply.update(|r| r.iter_mut().for_each(|r| r.question = None));
-        spawn_local(async move {
-            let args = ConfirmArgs { call_id, allow };
-            self.take(ipc::call::<()>("tool_confirm", &args).await, |()| {});
-        });
+        for reply in [self.reply, self.tryout] {
+            reply.update(|r| {
+                if let Some(r) = r {
+                    r.question.take_if(|q| q.call_id == call_id);
+                }
+            });
+        }
+        self.run("tool_confirm", json!({ "callId": call_id, "allow": allow }));
     }
 
     fn on_finished(self, message_id: &str) {
+        if message_id == TRYOUT {
+            self.on_reply(message_id, |r| {
+                r.done = true;
+                r.question = None;
+            });
+            return;
+        }
         let is_this = |r: &Reply| r.message_id.as_deref().is_none_or(|id| id == message_id);
         if !self.reply.with_untracked(|r| r.as_ref().is_some_and(is_this)) {
             return;
@@ -320,7 +501,7 @@ impl Model {
     }
 
     async fn load_messages(self, id: &str) {
-        let result = ipc::call("messages_list", &ConversationArgs { conversation_id: id }).await;
+        let result = ipc::call("messages_list", json!({ "conversationId": id })).await;
         // The user may have opened another chat in the meantime.
         if self.open.with_untracked(|open| open.as_deref() == Some(id)) {
             self.take(result, |m| self.messages.set(m));
@@ -330,20 +511,53 @@ impl Model {
     pub fn open_conversation(self, id: Option<String>) {
         self.error.set(None);
         self.messages.set(Vec::new());
-        self.agent.set(id.as_ref().and_then(|id| {
-            self.conversations.with_untracked(|c| c.iter().find(|c| c.id == *id)?.agent_id.clone())
-        }));
+        let chat = id
+            .as_ref()
+            .and_then(|id| self.conversations.with_untracked(|c| c.iter().find(|c| c.id == *id).cloned()));
+        self.agent.set(chat.as_ref().and_then(|c| c.agent_id.clone()));
+        self.skill.set(chat.and_then(|c| c.skill_id));
         self.open.set(id.clone());
         if let Some(id) = id {
             spawn_local(async move { self.load_messages(&id).await });
         }
     }
 
+    pub fn rename_conversation(self, id: String, title: String) {
+        spawn_local(async move {
+            let args = json!({ "conversationId": id, "title": title });
+            self.take(ipc::call("conversation_rename", args).await, |()| {});
+            self.refresh_conversations().await;
+        });
+    }
+
+    pub fn delete_conversation(self, id: String) {
+        spawn_local(async move {
+            let result = ipc::call("conversation_delete", json!({ "conversationId": id })).await;
+            if result.is_ok() && self.open.get_untracked().as_ref() == Some(&id) {
+                self.open_conversation(None);
+            }
+            self.take(result, |()| self.say("Chat deleted"));
+            self.refresh_conversations().await;
+        });
+    }
+
+    /// Follows a skill, or none, from the next message on.
+    pub fn choose_skill(self, skill_id: Option<String>) {
+        self.agent.set(None);
+        self.skill.set(skill_id.clone());
+        let Some(id) = self.open.get_untracked() else { return };
+        spawn_local(async move {
+            let args = json!({ "conversationId": id, "skillId": skill_id });
+            self.take(ipc::call("conversation_set_skill", args).await, |()| {});
+            self.refresh_conversations().await;
+        });
+    }
+
     /// Starts a chat with an agent, or asks first if its model isn't on this phone.
     pub fn chat_with(self, agent: Agent) {
         let model = agent.fields.model_id.as_ref();
         let here = model.is_none_or(|id| self.catalog_model(id).is_some_and(|m| m.installed));
-        if here && self.catalog.with_untracked(|c| c.iter().any(|c| c.models.iter().any(|m| m.installed))) {
+        if here && self.any_installed() {
             self.start_chat_with(agent.id);
         } else {
             self.needs_model.set(Some(agent));
@@ -353,68 +567,16 @@ impl Model {
     pub fn start_chat_with(self, agent_id: String) {
         self.open_conversation(None);
         self.agent.set(Some(agent_id));
-        self.screen.set(Screen::Chat);
+        self.home();
     }
 
-    pub fn edit(self, agent: Option<Agent>) {
-        self.error.set(None);
-        let (id, fields) = match agent {
-            Some(a) => (Some(a.id), a.fields),
-            None => {
-                let model_id = self.active_model().map(|m| m.id);
-                (None, AgentFields { icon: "💬".into(), model_id, ..AgentFields::default() })
-            }
-        };
-        self.editing.set(Some(Editing { id, fields, back: self.screen.get_untracked() }));
-        self.screen.set(Screen::AgentEditor);
-    }
-
-    /// Asks the core how much of the model's memory an agent fills, in percent.
-    pub async fn prompt_percent(self, fields: &AgentFields) -> u32 {
-        // Only used for a warning, so a failure doesn't get in the way of saving.
-        ipc::call("agent_prompt_percent", &FieldsArgs { fields }).await.unwrap_or(0)
-    }
-
-    pub async fn save_agent(self, id: Option<String>, fields: AgentFields) {
-        self.error.set(None);
-        let result = match id {
-            Some(id) => ipc::call::<()>("agent_update", &AgentArgs { agent: Agent { id, fields } }).await,
-            None => ipc::call::<String>("agent_create", &FieldsArgs { fields: &fields }).await.map(|_| ()),
-        };
-        self.refresh_agents().await;
-        self.take(result, |()| self.close_editor());
-    }
-
-    pub async fn delete_agent(self, id: String) {
-        self.error.set(None);
-        let result = ipc::call::<()>("agent_delete", &AgentIdArgs { agent_id: &id }).await;
-        if result.is_ok() && self.agent.get_untracked().as_ref() == Some(&id) {
-            self.agent.set(None);
-        }
-        self.refresh_agents().await;
-        self.refresh_conversations().await;
-        self.take(result, |()| self.close_editor());
-    }
-
-    pub fn close_editor(self) {
-        self.error.set(None);
-        self.screen.set(self.editing.with_untracked(|e| e.as_ref().map_or(Screen::Agents, |e| e.back)));
-    }
-
-    pub fn use_model(self, id: String) {
-        self.error.set(None);
-        self.screen.set(Screen::Chat);
-        spawn_local(async move {
-            let result = ipc::call::<()>("model_set_active", &ModelArgs { model_id: &id }).await;
-            self.take(result, |()| {});
-            self.refresh_catalog().await;
-        });
+    /// Puts text in the message box, ready to change or send.
+    pub fn write(self, text: String) {
+        self.draft.set(text);
+        request_animation_frame(crate::chat::focus_message_box);
     }
 
     pub fn send(self, text: String) {
-        self.error.set(None);
-        let conversation_id = self.open.get_untracked();
-        let agent_id = self.agent.get_untracked();
         self.messages.update(|m| {
             m.push(Message {
                 id: "sending".into(),
@@ -425,20 +587,26 @@ impl Model {
                 tool: None,
             });
         });
-        self.reply.set(Some(Reply {
-            message_id: None,
-            conversation_id: conversation_id.clone(),
-            text: String::new(),
-            tools: Vec::new(),
-            question: None,
-        }));
+        let args = json!({
+            "conversationId": self.open.get_untracked(),
+            "agentId": self.agent.get_untracked(),
+            "skillId": self.skill.get_untracked(),
+            "text": text,
+        });
+        self.ask("chat_send", args);
+    }
+
+    /// Writes the last reply again.
+    pub fn regenerate(self) {
+        self.ask("chat_regenerate", json!({ "conversationId": self.open.get_untracked() }));
+    }
+
+    fn ask(self, command: &'static str, args: Value) {
+        self.error.set(None);
+        let conversation_id = self.open.get_untracked();
+        self.reply.set(Some(Reply { conversation_id: conversation_id.clone(), ..Reply::default() }));
         spawn_local(async move {
-            let args = SendArgs {
-                conversation_id: conversation_id.as_deref(),
-                agent_id: agent_id.as_deref(),
-                text: &text,
-            };
-            match ipc::call::<SendReceipt>("chat_send", &args).await {
+            match ipc::call::<SendReceipt>(command, args).await {
                 Ok(receipt) => {
                     // The reply may already have finished, if it was very short.
                     self.reply.update(|r| {
@@ -455,7 +623,13 @@ impl Model {
                 }
                 Err(e) => {
                     self.reply.set(None);
-                    self.messages.update(|m| m.retain(|m| m.id != "sending"));
+                    // Nothing was saved, so the text goes back to where it was typed.
+                    let unsent = self.messages.try_update(|m| m.pop_if(|m| m.id == "sending")).flatten();
+                    if let Some(message) = unsent
+                        && self.draft.with_untracked(String::is_empty)
+                    {
+                        self.draft.set(message.content);
+                    }
                     self.error.set(Some(e));
                 }
             }
@@ -463,8 +637,180 @@ impl Model {
     }
 
     pub fn stop(self) {
+        self.run("chat_stop", json!({}));
+    }
+
+    pub fn copy(self, text: String) {
         spawn_local(async move {
-            self.take(ipc::call::<()>("chat_stop", &NoArgs {}).await, |()| {});
+            self.take(ipc::call("copy", json!({ "text": text })).await, |()| self.say("Copied"));
+        });
+    }
+
+    pub fn report(self, text: String) {
+        self.run("report_reply", json!({ "text": text }));
+    }
+
+    // Files
+
+    pub fn export(self, ids: Vec<String>, format: ExportFormat) {
+        self.error.set(None);
+        self.last_export.set(ids.clone());
+        spawn_local(async move {
+            let args = json!({ "conversationIds": ids, "format": format });
+            self.take(ipc::call("export", args).await, |name| self.saved(name));
+        });
+    }
+
+    pub fn try_export_again(self) {
+        self.error.set(None);
+        self.exporting.set(Some(self.last_export.get_untracked()));
+    }
+
+    fn saved(self, name: Option<String>) {
+        // Without a name the user changed their mind. They may also have chosen another name.
+        if name.is_some() {
+            self.say("File saved");
+        }
+    }
+
+    // Agents and skills
+
+    pub fn edit(self, agent: Option<Agent>) {
+        let (id, fields) = match agent {
+            Some(a) => (Some(a.id), a.fields),
+            None => {
+                let model_id = untrack(move || self.active_model()).map(|m| m.id);
+                (None, AgentFields { icon: "💬".into(), model_id, ..AgentFields::default() })
+            }
+        };
+        self.editing.set(Some(Editing { id, fields }));
+        self.go(Screen::AgentEditor);
+    }
+
+    /// Asks the core how much of the model's memory an agent fills, in percent.
+    pub async fn prompt_percent(self, fields: &AgentFields) -> u32 {
+        // Only used for a warning, so a failure doesn't get in the way of saving.
+        ipc::call("agent_prompt_percent", json!({ "fields": fields })).await.unwrap_or(0)
+    }
+
+    pub async fn save_agent(self, id: Option<String>, fields: AgentFields) {
+        self.error.set(None);
+        let result = match id {
+            Some(id) => ipc::call("agent_update", json!({ "agent": Agent { id, fields } })).await,
+            None => ipc::call::<String>("agent_create", json!({ "fields": fields })).await.map(|_| ()),
+        };
+        self.refresh_agents().await;
+        self.take(result, |()| self.back());
+    }
+
+    pub async fn delete_agent(self, id: String) {
+        self.error.set(None);
+        let result = ipc::call("agent_delete", json!({ "agentId": id })).await;
+        if result.is_ok() && self.agent.get_untracked().as_ref() == Some(&id) {
+            self.agent.set(None);
+        }
+        self.refresh_agents().await;
+        self.refresh_conversations().await;
+        self.take(result, |()| self.back());
+    }
+
+    /// Opens a skill in the editor. Without an id it is saved as a new one.
+    pub fn edit_skill(self, id: Option<String>, fields: SkillFields) {
+        self.editing_skill.set(Some(Editing { id, fields }));
+        self.go(Screen::SkillEditor);
+    }
+
+    pub async fn save_skill(self, id: Option<String>, fields: SkillFields) {
+        self.error.set(None);
+        let result = match id {
+            Some(id) => ipc::call("skill_update", json!({ "skill": Skill { id, fields } })).await,
+            None => ipc::call::<String>("skill_create", json!({ "fields": fields })).await.map(|_| ()),
+        };
+        self.refresh_skills().await;
+        self.take(result, |()| self.back());
+    }
+
+    pub fn delete_skill(self, id: String) {
+        self.error.set(None);
+        spawn_local(async move {
+            let result = ipc::call("skill_delete", json!({ "skillId": id })).await;
+            if result.is_ok() && self.skill.get_untracked().as_ref() == Some(&id) {
+                self.skill.set(None);
+            }
+            self.refresh_skills().await;
+            self.refresh_agents().await;
+            self.refresh_conversations().await;
+            self.take(result, |()| self.say("Skill deleted"));
+        });
+    }
+
+    pub fn export_skill(self, id: String) {
+        self.error.set(None);
+        spawn_local(async move {
+            self.take(ipc::call("skill_export", json!({ "skillId": id })).await, |name| self.saved(name));
+        });
+    }
+
+    pub fn import_skill(self) {
+        self.error.set(None);
+        spawn_local(async move {
+            let result = ipc::call::<Option<String>>("skill_import", json!({})).await;
+            self.refresh_skills().await;
+            self.take(result, |id| {
+                if id.is_some() {
+                    self.say("Skill added");
+                }
+            });
+        });
+    }
+
+    pub fn try_skill(self, fields: SkillFields, text: String) {
+        self.error.set(None);
+        self.tryout.set(Some(Reply::default()));
+        spawn_local(async move {
+            let result = ipc::call("skill_try", json!({ "fields": fields, "text": text })).await;
+            if result.is_err() {
+                self.tryout.set(None);
+            }
+            self.take(result, |()| {});
+        });
+    }
+
+    // Settings
+
+    /// Shows a change at once and saves it when the user pauses.
+    pub fn change_settings(self, change: impl FnOnce(&mut Settings)) {
+        self.settings.update(|s| {
+            if let Some(s) = s {
+                change(s);
+            }
+        });
+        let Some(new) = self.settings.get_untracked() else { return };
+        set_timeout(
+            move || {
+                if self.settings.with_untracked(|s| s.as_ref() == Some(&new)) {
+                    spawn_local(async move {
+                        let result = ipc::call("settings_set", json!({ "settings": new })).await;
+                        self.take(result, |()| {});
+                    });
+                }
+            },
+            Duration::from_millis(300),
+        );
+    }
+
+    /// Lets the style sheet follow the chosen theme.
+    fn follow_theme(self) {
+        Effect::new(move |_| {
+            let theme = self.settings.with(|s| s.as_ref().map(|s| s.theme)).unwrap_or_default();
+            let name = match theme {
+                Theme::System => "system",
+                Theme::Light => "light",
+                Theme::Dark => "dark",
+            };
+            if let Some(root) = document().document_element() {
+                let _ = root.set_attribute("data-theme", name);
+            }
         });
     }
 }
@@ -473,6 +819,7 @@ impl Model {
 pub fn App() -> impl IntoView {
     let model = Model::new();
     provide_context(model);
+    model.follow_theme();
     spawn_local(model.start());
     let screen = move || match model.screen.get() {
         Screen::Starting => ().into_any(),
@@ -482,9 +829,20 @@ pub fn App() -> impl IntoView {
         Screen::Chat => view! { <Chat /> }.into_any(),
         Screen::Agents => view! { <Agents /> }.into_any(),
         Screen::AgentEditor => view! { <AgentEditor /> }.into_any(),
+        Screen::Models => view! { <Models /> }.into_any(),
+        Screen::Browse => view! { <Browse /> }.into_any(),
+        Screen::Skills => view! { <Skills /> }.into_any(),
+        Screen::SkillEditor => view! { <SkillEditor /> }.into_any(),
+        Screen::Notes => view! { <Notes /> }.into_any(),
+        Screen::Settings => view! { <SettingsScreen /> }.into_any(),
+        Screen::About => view! { <About /> }.into_any(),
+        Screen::Licenses => view! { <Licenses /> }.into_any(),
     };
     view! {
         {screen}
         <NeedsModel />
+        <NewModel />
+        <ExportSheet />
+        <p class="toast" role="status">{move || model.toast.get()}</p>
     }
 }

@@ -47,8 +47,8 @@ pub fn list(app: &AppHandle) -> Result<Vec<api::Download>, AppError> {
 /// Starts, resumes or retries a download.
 pub fn start(app: &AppHandle, model_id: &str) -> Result<(), AppError> {
     let state = app.state::<AppState>();
-    let model = state
-        .catalog
+    let catalog = state.catalog();
+    let model = catalog
         .get(model_id)
         .filter(|m| m.source.is_some())
         .ok_or_else(|| AppError::new(ErrorCode::NoModel, "This model can’t be downloaded."))?;
@@ -82,7 +82,8 @@ pub fn pause(app: &AppHandle, model_id: &str) -> Result<(), AppError> {
     let state = app.state::<AppState>();
     let worker = lock(&state.downloads.0);
     // It may have finished just before the tap.
-    if let (Some(d), Some(model)) = (find(&state, model_id)?, state.catalog.get(model_id))
+    let catalog = state.catalog();
+    if let (Some(d), Some(model)) = (find(&state, model_id)?, catalog.get(model_id))
         && is_going(d.state)
     {
         worker.stop(model_id);
@@ -100,6 +101,7 @@ pub fn cancel(app: &AppHandle, model_id: &str) -> Result<(), AppError> {
     if !worker.stop(model_id) {
         delete_part(&state, model_id);
     }
+    models::forget_found(&state, model_id)?;
     emit(app, api::Download { state: api::DownloadState::Cancelled, ..with_speed(d, 0.0) });
     Ok(())
 }
@@ -107,10 +109,11 @@ pub fn cancel(app: &AppHandle, model_id: &str) -> Result<(), AppError> {
 /// Carries on with whatever was going when the app last closed.
 pub fn resume_all(app: &AppHandle) {
     let state = app.state::<AppState>();
+    let catalog = state.catalog();
     let mut worker = lock(&state.downloads.0);
     let Ok(downloads) = state.store().downloads() else { return };
     for d in downloads {
-        match state.catalog.get(&d.model_id) {
+        match catalog.get(&d.model_id) {
             Some(model) if is_going(d.state) => {
                 let _ = save(app, model, DownloadState::Queued, None);
             }
@@ -142,8 +145,10 @@ fn work(app: &AppHandle) {
             worker.current = None;
             let queued = state.store().downloads().unwrap_or_default();
             let next = queued.iter().find(|d| d.state == DownloadState::Queued);
-            let Some((model, source)) =
-                next.and_then(|d| state.catalog.get(&d.model_id)).and_then(|m| Some((m, m.source.as_ref()?)))
+            let catalog = state.catalog();
+            let Some((model, source)) = next
+                .and_then(|d| catalog.get(&d.model_id))
+                .and_then(|m| Some((m.clone(), m.source.clone()?)))
             else {
                 worker.running = false;
                 return;
@@ -152,8 +157,8 @@ fn work(app: &AppHandle) {
             worker.current = Some((model.id.clone(), stop.clone()));
             (model, source, stop)
         };
-        let result = fetch(app, &client, model, source, &stop);
-        finish(app, model, source, &stop, result);
+        let result = fetch(app, &client, &model, &source, &stop);
+        finish(app, &model, &source, &stop, result);
     }
 }
 
@@ -169,9 +174,18 @@ fn fetch(
     let host = hugging_face();
     for repo in [&source.repo, &model.base_model] {
         let reply = client.text(&format!("{host}/api/models/{repo}"));
-        // Unreachable is fine: the license was checked when the catalog was made.
-        if reply.and_then(|r| core_models::allows_download(&r)) == Some(false) {
-            return Err("This model can’t be downloaded because its license isn’t open.".into());
+        match reply.and_then(|r| core_models::allows_download(&r)) {
+            Some(true) => {}
+            Some(false) => {
+                return Err("This model can’t be downloaded because its license isn’t open.".into());
+            }
+            None if model.found => {
+                return Err(
+                    "Couldn’t check this model’s license. Check your connection and try again.".into()
+                );
+            }
+            // The licenses on our own list were checked when it was made.
+            None => {}
         }
     }
     let request = Request {
@@ -324,7 +338,7 @@ fn delete_part(state: &AppState, model_id: &str) {
     let _ = std::fs::remove_file(core_download::part_path(&dest(state, model_id)));
 }
 
-fn hugging_face() -> String {
+pub fn hugging_face() -> String {
     if cfg!(feature = "testing")
         && let Ok(url) = std::env::var("HF_ENDPOINT")
     {

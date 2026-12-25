@@ -1,6 +1,10 @@
 //! The model catalog and the rules for what may be offered on a given phone.
 
-use serde::Deserialize;
+mod hub;
+
+use serde::{Deserialize, Serialize};
+
+pub use hub::{FoundFile, FoundRepo, files, search};
 
 const BUNDLED: &str = include_str!("../../../catalog/catalog.json");
 
@@ -25,7 +29,7 @@ pub struct Catalog {
     pub models: Vec<Model>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub id: String,
     pub name: String,
@@ -39,9 +43,12 @@ pub struct Model {
     pub tool_calling: ToolCalling,
     /// Where to download the file. Absent until the exact file has been checked and pinned.
     pub source: Option<Source>,
+    /// Found on Hugging Face by the user, rather than on our list.
+    #[serde(default)]
+    pub found: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolCalling {
     Native,
@@ -52,7 +59,7 @@ pub enum ToolCalling {
     None,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Source {
     pub repo: String,
     pub revision: String,
@@ -68,6 +75,17 @@ pub enum Fit {
 }
 
 impl Catalog {
+    /// Sets the models the user found. Ones that break a rule, or are on the list already, are left out.
+    pub fn with_found(mut self, models: impl IntoIterator<Item = Model>) -> Self {
+        self.models.retain(|m| !m.found);
+        for m in models {
+            if self.get(&m.id).is_none() && check(&m).is_ok() {
+                self.models.push(m);
+            }
+        }
+        self
+    }
+
     pub fn bundled() -> Result<Self, CatalogError> {
         Self::parse(BUNDLED)
     }
@@ -76,27 +94,10 @@ impl Catalog {
     pub fn parse(json: &str) -> Result<Self, CatalogError> {
         let catalog: Self = serde_json::from_str(json)?;
         for (i, m) in catalog.models.iter().enumerate() {
-            let rule = |reason: String| Err(CatalogError::Rule { id: m.id.clone(), reason });
-            // The id becomes a file name.
-            if m.id.is_empty() || !m.id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
-                return rule("id may only contain letters, digits, '-', '_' and '.'".into());
-            }
+            let rule = |reason| CatalogError::Rule { id: m.id.clone(), reason };
+            check(m).map_err(rule)?;
             if catalog.models[..i].iter().any(|other| other.id == m.id) {
-                return rule("duplicate id".into());
-            }
-            if !LICENSES.contains(&m.license.as_str()) {
-                return rule(format!("license '{}' is not allowed", m.license));
-            }
-            if !QUANTS.contains(&m.quant.as_str()) {
-                return rule(format!("quant '{}' is not allowed", m.quant));
-            }
-            if let Some(s) = &m.source {
-                if !is_hex(&s.revision, 40) {
-                    return rule("revision must be a full commit hash, not a branch".into());
-                }
-                if !is_hex(&s.sha256, 64) {
-                    return rule("sha256 must be 64 hex digits".into());
-                }
+                return Err(rule("duplicate id".into()));
             }
         }
         Ok(catalog)
@@ -107,24 +108,34 @@ impl Catalog {
     }
 }
 
+/// The rules every model must follow, wherever it was found.
+fn check(m: &Model) -> Result<(), String> {
+    // The id becomes a file name.
+    if m.id.is_empty() || !m.id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
+        return Err("id may only contain letters, digits, '-', '_' and '.'".into());
+    }
+    if !LICENSES.contains(&m.license.as_str()) {
+        return Err(format!("license '{}' is not allowed", m.license));
+    }
+    if !QUANTS.contains(&m.quant.as_str()) {
+        return Err(format!("quant '{}' is not allowed", m.quant));
+    }
+    if let Some(s) = &m.source {
+        if !is_hex(&s.revision, 40) {
+            return Err("revision must be a full commit hash, not a branch".into());
+        }
+        if !is_hex(&s.sha256, 64) {
+            return Err("sha256 must be 64 hex digits".into());
+        }
+    }
+    Ok(())
+}
+
 /// Whether a reply from Hugging Face's model API allows a download: an open
 /// license, and no sign-up wall. `None` if the reply can't be read.
 pub fn allows_download(api_reply: &str) -> Option<bool> {
-    #[derive(Deserialize)]
-    struct Reply {
-        /// `false`, or the kind of approval needed.
-        gated: serde_json::Value,
-        #[serde(rename = "cardData", default)]
-        card: Option<Card>,
-    }
-    #[derive(Deserialize)]
-    struct Card {
-        #[serde(default)]
-        license: serde_json::Value,
-    }
-    let reply: Reply = serde_json::from_str(api_reply).ok()?;
-    let license = reply.card.as_ref().and_then(|c| c.license.as_str());
-    Some(reply.gated == false && license.is_some_and(|l| LICENSES.contains(&l)))
+    let reply: hub::Reply = serde_json::from_str(api_reply).ok()?;
+    Some(reply.open_license().is_some())
 }
 
 /// How well a model file of this size suits a phone with this much memory.

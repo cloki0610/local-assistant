@@ -1,11 +1,18 @@
 use api::{
-    Agent, AgentFields, AppError, CatalogItem, ConversationSummary, EngineState, Fit, Message, Role,
-    SendReceipt, Skill, Tool, ToolCalling,
+    Agent, AgentFields, AppError, CatalogItem, ConversationSummary, EngineState, ExportFormat, Message, Note,
+    Repo, RepoFile, Role, SendReceipt, Settings, Skill, SkillFields, Tool, ToolCalling,
 };
 use tauri::{AppHandle, State};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_opener::OpenerExt;
 
 use crate::state::{AppState, lock, store_error};
-use crate::{agents, chat, downloads, models};
+use crate::{agents, chat, downloads, files, hub, models, settings};
+
+/// Where reports about replies go. Empty until there is an address for the published app.
+const REPORT_ADDRESS: &str = "";
+/// Mail apps refuse very long addresses.
+const REPORT_CHARS: usize = 1500;
 
 type Result<T> = std::result::Result<T, AppError>;
 
@@ -14,7 +21,7 @@ pub fn catalog_list(state: State<AppState>) -> Result<api::Catalog> {
     let installed = state.store().installed_models().map_err(store_error)?;
     let ram_bytes = core_models::advertised_ram(platform::total_memory());
     let models = state
-        .catalog
+        .catalog()
         .models
         .iter()
         .map(|m| {
@@ -26,11 +33,7 @@ pub fn catalog_list(state: State<AppState>) -> Result<api::Catalog> {
                 size_bytes: m.size_bytes,
                 min_ram_gb: m.min_ram_gb,
                 license: m.license.clone(),
-                fit: match core_models::fit(m.size_bytes, ram_bytes) {
-                    core_models::Fit::Recommended => Fit::Recommended,
-                    core_models::Fit::Ok => Fit::Ok,
-                    core_models::Fit::TooLarge => Fit::TooLarge,
-                },
+                fit: hub::fit(m.size_bytes, ram_bytes),
                 ram_percent: (core_models::ram_share(m.size_bytes, ram_bytes) * 100.0).min(100.0) as f32,
                 installed: here.is_some(),
                 active: here.is_some_and(|i| i.active),
@@ -39,6 +42,7 @@ pub fn catalog_list(state: State<AppState>) -> Result<api::Catalog> {
                     core_models::ToolCalling::Basic => ToolCalling::Basic,
                     core_models::ToolCalling::None => ToolCalling::None,
                 },
+                found: m.found,
             }
         })
         .collect();
@@ -53,6 +57,34 @@ pub fn engine_state(state: State<AppState>) -> EngineState {
 #[tauri::command(async)]
 pub fn model_set_active(app: AppHandle, model_id: String) -> Result<()> {
     models::activate(&app, &model_id)
+}
+
+/// Returns the freed bytes.
+#[tauri::command(async)]
+pub fn model_delete(app: AppHandle, model_id: String) -> Result<u64> {
+    models::delete(&app, &model_id)
+}
+
+/// Deletes a damaged file and downloads it again.
+#[tauri::command(async)]
+pub fn model_replace(app: AppHandle, model_id: String) -> Result<()> {
+    models::replace(&app, &model_id)
+}
+
+#[tauri::command(async)]
+pub fn hf_search(query: String) -> Result<Vec<Repo>> {
+    hub::search(&query)
+}
+
+#[tauri::command(async)]
+pub fn hf_files(repo: String) -> Result<Vec<RepoFile>> {
+    hub::files(&repo)
+}
+
+/// Returns the new model's id.
+#[tauri::command(async)]
+pub fn hf_download(app: AppHandle, repo: String, file: String) -> Result<String> {
+    hub::download(&app, &repo, &file)
 }
 
 #[tauri::command(async)]
@@ -114,15 +146,80 @@ pub fn agent_prompt_percent(state: State<AppState>, fields: AgentFields) -> Resu
 #[tauri::command(async)]
 pub fn skills_list(state: State<AppState>) -> Result<Vec<Skill>> {
     let list = state.store().skills().map_err(store_error)?;
-    Ok(list
+    Ok(list.into_iter().map(|s| Skill { id: s.id, fields: agents::skill_to_api(s.fields) }).collect())
+}
+
+/// Returns the new skill's id.
+#[tauri::command(async)]
+pub fn skill_create(state: State<AppState>, fields: SkillFields) -> Result<String> {
+    let fields = agents::checked_skill(fields)?;
+    state.store().create_skill(&fields).map_err(store_error)
+}
+
+#[tauri::command(async)]
+pub fn skill_update(state: State<AppState>, skill: Skill) -> Result<()> {
+    let skill = core_store::Skill { id: skill.id, fields: agents::checked_skill(skill.fields)? };
+    state.store().update_skill(&skill).map_err(store_error)
+}
+
+#[tauri::command(async)]
+pub fn skill_delete(state: State<AppState>, skill_id: String) -> Result<()> {
+    state.store().delete_skill(&skill_id).map_err(store_error)
+}
+
+/// Returns the saved file's name, or nothing if the user changed their mind.
+#[tauri::command(async)]
+pub fn skill_export(app: AppHandle, state: State<AppState>, skill_id: String) -> Result<Option<String>> {
+    let skills = state.store().skills().map_err(store_error)?;
+    match skills.into_iter().find(|s| s.id == skill_id) {
+        Some(skill) => files::share_skill(&app, skill.fields),
+        None => Ok(None),
+    }
+}
+
+/// Returns the new skill's id, or nothing if the user changed their mind.
+#[tauri::command(async)]
+pub fn skill_import(app: AppHandle, state: State<AppState>) -> Result<Option<String>> {
+    let Some(fields) = files::open_skill(&app)? else { return Ok(None) };
+    state.store().create_skill(&fields).map(Some).map_err(store_error)
+}
+
+/// The reply arrives through events with [`api::TRYOUT`] as the message id.
+#[tauri::command(async)]
+pub fn skill_try(app: AppHandle, fields: SkillFields, text: String) -> Result<()> {
+    chat::try_skill(&app, agents::skill_from_api(fields), &text)
+}
+
+#[tauri::command(async)]
+pub fn notes_list(state: State<AppState>) -> Result<Vec<Note>> {
+    let notes = state.store().find_notes("").map_err(store_error)?;
+    Ok(notes
         .into_iter()
-        .map(|s| Skill { id: s.id, name: s.name, description: s.description, tools: s.tools })
+        .map(|n| Note { id: n.id, title: n.title, body: n.body, created_at: n.created_at })
         .collect())
+}
+
+#[tauri::command(async)]
+pub fn note_delete(state: State<AppState>, note_id: String) -> Result<()> {
+    state.store().delete_note(&note_id).map_err(store_error)
+}
+
+#[tauri::command(async)]
+pub fn settings_get(state: State<AppState>) -> Result<Settings> {
+    settings::get(&state)
+}
+
+#[tauri::command(async)]
+pub fn settings_set(state: State<AppState>, settings: Settings) -> Result<()> {
+    settings::set(&state, &settings)
 }
 
 #[tauri::command]
 pub fn tools_list() -> Vec<Tool> {
-    core_skills::KITS.iter().map(|k| Tool { id: k.id.into(), name: k.name.into() }).collect()
+    core_skills::KITS
+        .iter()
+        .map(|k| Tool { id: k.id.into(), name: k.name.into(), about: k.about.into() })
+        .collect()
 }
 
 /// The user's answer to a confirm request. An answer to an old one is ignored.
@@ -145,8 +242,59 @@ pub fn conversations_list(state: State<AppState>) -> Result<Vec<ConversationSumm
             last_message: c.last_message,
             updated_at: c.updated_at,
             agent_id: c.agent_id,
+            skill_id: c.skill_id,
         })
         .collect())
+}
+
+#[tauri::command(async)]
+pub fn conversation_rename(state: State<AppState>, conversation_id: String, title: String) -> Result<()> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Ok(());
+    }
+    state.store().rename_conversation(&conversation_id, title).map_err(store_error)
+}
+
+#[tauri::command(async)]
+pub fn conversation_delete(state: State<AppState>, conversation_id: String) -> Result<()> {
+    state.store().delete_conversation(&conversation_id).map_err(store_error)
+}
+
+/// Follows another skill, or none, from the next message on.
+#[tauri::command(async)]
+pub fn conversation_set_skill(
+    state: State<AppState>,
+    conversation_id: String,
+    skill_id: Option<String>,
+) -> Result<()> {
+    state.store().set_conversation_skill(&conversation_id, skill_id.as_deref()).map_err(store_error)
+}
+
+/// Returns the saved file's name, or nothing if the user changed their mind.
+#[tauri::command(async)]
+pub fn export(app: AppHandle, conversation_ids: Vec<String>, format: ExportFormat) -> Result<Option<String>> {
+    files::export(&app, &conversation_ids, format)
+}
+
+#[tauri::command(async)]
+pub fn copy(app: AppHandle, text: String) -> Result<()> {
+    app.clipboard().write_text(text).map_err(|e| AppError::new(api::ErrorCode::Internal, e.to_string()))
+}
+
+/// Opens an email with a reply in it. Nothing is sent unless the user presses Send there.
+#[tauri::command(async)]
+pub fn report_reply(app: AppHandle, text: String) -> Result<()> {
+    let text: String = text.chars().take(REPORT_CHARS).collect();
+    let body = format!("What is wrong with this reply?\n\n\n---\n{text}");
+    let url = format!(
+        "mailto:{REPORT_ADDRESS}?subject={}&body={}",
+        hub::encode("Report a reply"),
+        hub::encode(&body)
+    );
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| AppError::new(api::ErrorCode::Internal, "Couldn’t open an email app."))
 }
 
 #[tauri::command(async)]
@@ -169,15 +317,27 @@ pub fn messages_list(state: State<AppState>, conversation_id: String) -> Result<
         .collect())
 }
 
-/// Starts a new conversation when `conversation_id` is empty, with `agent_id` if given.
+/// Starts a new conversation when `conversation_id` is empty, with the agent or skill if given.
 #[tauri::command(async)]
 pub fn chat_send(
     app: AppHandle,
     conversation_id: Option<String>,
     agent_id: Option<String>,
+    skill_id: Option<String>,
     text: String,
 ) -> Result<SendReceipt> {
-    chat::send(&app, conversation_id, agent_id, &text)
+    chat::send(&app, conversation_id, agent_id, skill_id, &text)
+}
+
+#[tauri::command(async)]
+pub fn chat_regenerate(app: AppHandle, conversation_id: String) -> Result<SendReceipt> {
+    chat::regenerate(&app, conversation_id)
+}
+
+/// Tells the core whether the app is on screen.
+#[tauri::command(async)]
+pub fn app_visible(app: AppHandle, visible: bool) {
+    models::visible(&app, visible);
 }
 
 #[tauri::command]

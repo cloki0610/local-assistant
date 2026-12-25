@@ -4,13 +4,22 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::{Result, Store, found, new_id, now_ms};
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Skill {
-    pub id: String,
+/// What the user sets on a skill.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SkillFields {
     pub name: String,
     pub description: String,
     pub instructions: String,
     pub tools: Vec<String>,
+    pub preferred_model: Option<String>,
+    /// Messages to start a chat with.
+    pub starters: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Skill {
+    pub id: String,
+    pub fields: SkillFields,
 }
 
 /// What the user sets on an agent.
@@ -37,6 +46,7 @@ pub struct Note {
     pub id: String,
     pub title: String,
     pub body: String,
+    pub created_at: i64,
 }
 
 /// Part of an earlier message that matched a search.
@@ -49,18 +59,76 @@ pub struct Found {
 impl Store {
     pub fn skills(&self) -> Result<Vec<Skill>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, COALESCE(description, ''), instructions, tools FROM skills ORDER BY created_at, id",
+            "SELECT id, name, COALESCE(description, ''), instructions, tools, preferred_model, starters
+             FROM skills ORDER BY created_at, id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(Skill {
                 id: r.get(0)?,
-                name: r.get(1)?,
-                description: r.get(2)?,
-                instructions: r.get(3)?,
-                tools: from_json(&r.get::<_, String>(4)?),
+                fields: SkillFields {
+                    name: r.get(1)?,
+                    description: r.get(2)?,
+                    instructions: r.get(3)?,
+                    tools: from_json(&r.get::<_, String>(4)?),
+                    preferred_model: r.get(5)?,
+                    starters: from_json(&r.get::<_, String>(6)?),
+                },
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn create_skill(&self, fields: &SkillFields) -> Result<String> {
+        let id = new_id();
+        self.conn.execute(
+            "INSERT INTO skills (id, name, description, instructions, tools, preferred_model, starters,
+               created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+            params![
+                id,
+                fields.name,
+                fields.description,
+                fields.instructions,
+                to_json(&fields.tools),
+                fields.preferred_model,
+                to_json(&fields.starters),
+                now_ms()
+            ],
+        )?;
+        Ok(id)
+    }
+
+    pub fn update_skill(&self, skill: &Skill) -> Result<()> {
+        let fields = &skill.fields;
+        let n = self.conn.execute(
+            "UPDATE skills SET name = ?2, description = ?3, instructions = ?4, tools = ?5, preferred_model = ?6,
+               starters = ?7, updated_at = ?8 WHERE id = ?1",
+            params![
+                skill.id,
+                fields.name,
+                fields.description,
+                fields.instructions,
+                to_json(&fields.tools),
+                fields.preferred_model,
+                to_json(&fields.starters),
+                now_ms()
+            ],
+        )?;
+        found(n, &skill.id)
+    }
+
+    /// Its conversations stay, as plain ones, and agents go on without it.
+    pub fn delete_skill(&self, id: &str) -> Result<()> {
+        found(self.conn.execute("DELETE FROM skills WHERE id = ?1", [id])?, id)
+    }
+
+    /// The skill a conversation follows, unless it has been deleted.
+    pub fn conversation_skill(&self, conversation_id: &str) -> Result<Option<Skill>> {
+        let id: Option<String> = self
+            .conn
+            .query_row("SELECT skill_id FROM conversations WHERE id = ?1", [conversation_id], |r| r.get(0))
+            .optional()?
+            .flatten();
+        Ok(self.skills()?.into_iter().find(|s| Some(&s.id) == id.as_ref()))
     }
 
     pub fn agents(&self) -> Result<Vec<Agent>> {
@@ -156,9 +224,12 @@ impl Store {
 
     /// Notes that contain every word, newest first. No words finds them all.
     pub fn find_notes(&self, words: &str) -> Result<Vec<Note>> {
-        let mut stmt =
-            self.conn.prepare("SELECT id, title, body FROM notes ORDER BY created_at DESC, id DESC")?;
-        let rows = stmt.query_map([], |r| Ok(Note { id: r.get(0)?, title: r.get(1)?, body: r.get(2)? }))?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, title, body, created_at FROM notes ORDER BY created_at DESC, id DESC")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Note { id: r.get(0)?, title: r.get(1)?, body: r.get(2)?, created_at: r.get(3)? })
+        })?;
         let notes = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(notes.into_iter().filter(|n| has_words(&format!("{} {}", n.title, n.body), words)).collect())
     }
@@ -215,6 +286,7 @@ fn from_json(list: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::With;
 
     fn planner() -> AgentFields {
         AgentFields {
@@ -250,7 +322,7 @@ mod tests {
     fn deleting_an_agent_keeps_its_chats_as_plain_ones() {
         let mut s = Store::open_in_memory().unwrap();
         let agent = s.create_agent(&planner()).unwrap();
-        let chat = s.create_conversation("Hi", "m", Some(&agent)).unwrap();
+        let chat = s.create_conversation("Hi", "m", With::Agent(&agent)).unwrap();
         s.begin_turn(&chat, "Hi", "m").unwrap();
         assert_eq!(s.conversation_agent(&chat).unwrap().unwrap().id, agent);
 
@@ -262,6 +334,36 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_skill_takes_it_off_agents_and_chats() {
+        let mut s = Store::open_in_memory().unwrap();
+        let agent = s.create_agent(&planner()).unwrap();
+        let chat = s.create_conversation("Hi", "m", With::Skill("notes")).unwrap();
+        assert_eq!(s.conversation_skill(&chat).unwrap().unwrap().id, "notes");
+        s.delete_skill("notes").unwrap();
+        assert_eq!(s.conversation_skill(&chat).unwrap(), None);
+        assert_eq!(s.agents().unwrap()[0].fields.skills, ["calculator-helper"]);
+        assert_eq!(s.agents().unwrap()[0].id, agent);
+    }
+
+    #[test]
+    fn a_skill_keeps_its_settings() {
+        let s = Store::open_in_memory().unwrap();
+        let mut fields = SkillFields {
+            name: "Recipe scaler".into(),
+            description: "Resizes recipes".into(),
+            instructions: "Scale it.".into(),
+            tools: vec!["calculator".into()],
+            preferred_model: Some("m".into()),
+            starters: vec!["Scale this: ".into()],
+        };
+        let id = s.create_skill(&fields).unwrap();
+        fields.preferred_model = None;
+        let skill = Skill { id, fields };
+        s.update_skill(&skill).unwrap();
+        assert_eq!(s.skills().unwrap().last(), Some(&skill));
+    }
+
+    #[test]
     fn notes_and_chats_are_found_by_words_in_any_order_and_case() {
         let mut s = Store::open_in_memory().unwrap();
         s.save_note("Boiler", "Engineer comes Thursday").unwrap();
@@ -270,8 +372,10 @@ mod tests {
         assert_eq!(s.find_notes("éCOLE").unwrap()[0].body, "Réunion");
         assert_eq!(s.find_notes("").unwrap().len(), 2);
 
-        let (a, b) =
-            (s.create_conversation("A", "m", None).unwrap(), s.create_conversation("B", "m", None).unwrap());
+        let (a, b) = (
+            s.create_conversation("A", "m", With::Model).unwrap(),
+            s.create_conversation("B", "m", With::Model).unwrap(),
+        );
         s.begin_turn(&a, "I like lentil soup", "m").unwrap();
         s.begin_turn(&b, "Find lentil", "m").unwrap();
         let hits = s.search_messages("lentil", &b, 5).unwrap();

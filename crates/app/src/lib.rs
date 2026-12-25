@@ -2,7 +2,10 @@ mod agents;
 mod chat;
 mod commands;
 mod downloads;
+mod files;
+mod hub;
 mod models;
+mod settings;
 mod state;
 
 use tauri::Manager;
@@ -12,6 +15,10 @@ use state::AppState;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let state = AppState::open(app.path().app_data_dir()?)?;
             app.manage(state);
@@ -19,12 +26,19 @@ pub fn run() {
             let handle = app.handle().clone();
             // Loading takes seconds, so the window doesn't wait for it.
             std::thread::spawn(move || models::load_active(&handle));
+            let handle = app.handle().clone();
+            std::thread::spawn(move || hub::refresh_catalog(&handle));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::catalog_list,
             commands::engine_state,
             commands::model_set_active,
+            commands::model_delete,
+            commands::model_replace,
+            commands::hf_search,
+            commands::hf_files,
+            commands::hf_download,
             commands::downloads_list,
             commands::download_start,
             commands::download_pause,
@@ -36,11 +50,29 @@ pub fn run() {
             commands::agent_delete,
             commands::agent_prompt_percent,
             commands::skills_list,
+            commands::skill_create,
+            commands::skill_update,
+            commands::skill_delete,
+            commands::skill_export,
+            commands::skill_import,
+            commands::skill_try,
+            commands::notes_list,
+            commands::note_delete,
+            commands::settings_get,
+            commands::settings_set,
             commands::tools_list,
             commands::tool_confirm,
             commands::conversations_list,
+            commands::conversation_rename,
+            commands::conversation_delete,
+            commands::conversation_set_skill,
+            commands::export,
+            commands::copy,
+            commands::report_reply,
             commands::messages_list,
             commands::chat_send,
+            commands::chat_regenerate,
+            commands::app_visible,
             commands::chat_stop,
         ])
         .run(tauri::generate_context!())

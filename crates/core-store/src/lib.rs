@@ -9,10 +9,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
-pub use agents::{Agent, AgentFields, Found, Note, Skill};
+pub use agents::{Agent, AgentFields, Found, Note, Skill, SkillFields};
 
-const MIGRATIONS: &[&str] =
-    &[include_str!("migrations/0001_initial.sql"), include_str!("migrations/0002_agents.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_initial.sql"),
+    include_str!("migrations/0002_agents.sql"),
+    include_str!("migrations/0003_skills_and_models.sql"),
+];
 
 const TITLE_CHARS: usize = 40;
 
@@ -56,6 +59,7 @@ pub struct ConversationSummary {
     pub last_message: String,
     pub updated_at: i64,
     pub agent_id: Option<String>,
+    pub skill_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +113,25 @@ impl DownloadState {
     }
 }
 
+/// What a new conversation is with.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum With<'a> {
+    #[default]
+    Model,
+    Agent(&'a str),
+    Skill(&'a str),
+}
+
+impl<'a> With<'a> {
+    fn agent(self) -> Option<&'a str> {
+        if let Self::Agent(id) = self { Some(id) } else { None }
+    }
+
+    fn skill(self) -> Option<&'a str> {
+        if let Self::Skill(id) = self { Some(id) } else { None }
+    }
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -133,25 +156,20 @@ impl Store {
     // Conversations
 
     /// Starts a conversation titled from its first user message.
-    pub fn create_conversation(
-        &self,
-        first_message: &str,
-        model_id: &str,
-        agent_id: Option<&str>,
-    ) -> Result<String> {
+    pub fn create_conversation(&self, first_message: &str, model_id: &str, with: With) -> Result<String> {
         let id = new_id();
         let now = now_ms();
         self.conn.execute(
-            "INSERT INTO conversations (id, title, model_id, agent_id, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-            params![id, title_from(first_message), model_id, agent_id, now],
+            "INSERT INTO conversations (id, title, model_id, agent_id, skill_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![id, title_from(first_message), model_id, with.agent(), with.skill(), now],
         )?;
         Ok(id)
     }
 
     pub fn conversations(&self) -> Result<Vec<ConversationSummary>> {
         let mut stmt = self.conn.prepare(
-            "SELECT c.id, c.title, c.updated_at, c.agent_id,
+            "SELECT c.id, c.title, c.updated_at, c.agent_id, c.skill_id,
                     COALESCE((SELECT content FROM messages m WHERE m.conversation_id = c.id AND m.role != 'tool'
                               ORDER BY m.created_at DESC, m.id DESC LIMIT 1), '')
              FROM conversations c ORDER BY c.updated_at DESC, c.id DESC",
@@ -162,7 +180,8 @@ impl Store {
                 title: r.get(1)?,
                 updated_at: r.get(2)?,
                 agent_id: r.get(3)?,
-                last_message: r.get(4)?,
+                skill_id: r.get(4)?,
+                last_message: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -170,6 +189,15 @@ impl Store {
 
     pub fn rename_conversation(&self, id: &str, title: &str) -> Result<()> {
         let n = self.conn.execute("UPDATE conversations SET title = ?2 WHERE id = ?1", params![id, title])?;
+        found(n, id)
+    }
+
+    /// Follows another skill, or none, from the next message on. An agent's chat becomes a plain one.
+    pub fn set_conversation_skill(&self, id: &str, skill_id: Option<&str>) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE conversations SET skill_id = ?2, agent_id = NULL WHERE id = ?1",
+            params![id, skill_id],
+        )?;
         found(n, id)
     }
 
@@ -219,6 +247,33 @@ impl Store {
         )?;
         tx.commit()?;
         Ok((user_id, reply_id))
+    }
+
+    /// Replaces the last reply, and the tools used for it, with a new empty one.
+    pub fn begin_again(&mut self, conversation_id: &str, model_id: &str) -> Result<String> {
+        let id = new_id();
+        let tx = self.conn.transaction()?;
+        let asked: Option<i64> = tx.query_row(
+            "SELECT MAX(created_at) FROM messages WHERE conversation_id = ?1 AND role = 'user'",
+            [conversation_id],
+            |r| r.get(0),
+        )?;
+        let Some(asked) = asked else { return Err(StoreError::NotFound(conversation_id.to_owned())) };
+        tx.execute(
+            "DELETE FROM messages WHERE conversation_id = ?1 AND role != 'user' AND created_at >= ?2",
+            params![conversation_id, asked],
+        )?;
+        tx.execute(
+            "INSERT INTO messages (id, conversation_id, role, content, model_id, stopped, created_at)
+             VALUES (?1, ?2, 'assistant', '', ?3, 1, ?4)",
+            params![id, conversation_id, model_id, asked + 1],
+        )?;
+        tx.execute(
+            "UPDATE conversations SET updated_at = ?2, model_id = ?3 WHERE id = ?1",
+            params![conversation_id, now_ms(), model_id],
+        )?;
+        tx.commit()?;
+        Ok(id)
     }
 
     /// Saves a reply that is still being written.
@@ -297,6 +352,23 @@ impl Store {
                 now_ms()
             ],
         )?;
+        Ok(())
+    }
+
+    /// Remembers a catalog entry the user found, as JSON.
+    pub fn save_found_model(&self, id: &str, entry: &str) -> Result<()> {
+        self.conn.execute("INSERT OR REPLACE INTO found_models (id, entry) VALUES (?1, ?2)", [id, entry])?;
+        Ok(())
+    }
+
+    pub fn found_models(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT entry FROM found_models ORDER BY rowid")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn remove_found_model(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM found_models WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -426,7 +498,7 @@ mod tests {
     fn data_survives_reopening_and_migrations_run_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.db");
-        let id = Store::open(&path).unwrap().create_conversation("Hello", "m", None).unwrap();
+        let id = Store::open(&path).unwrap().create_conversation("Hello", "m", With::Model).unwrap();
         let store = Store::open(&path).unwrap();
         assert_eq!(store.conversations().unwrap()[0].id, id);
     }
@@ -448,7 +520,7 @@ mod tests {
     #[test]
     fn a_turn_interrupted_by_a_kill_reads_as_a_stopped_reply() {
         let mut s = Store::open_in_memory().unwrap();
-        let c = s.create_conversation("Hi", "m", None).unwrap();
+        let c = s.create_conversation("Hi", "m", With::Model).unwrap();
         let (_, reply) = s.begin_turn(&c, "Hi", "m").unwrap();
         s.save_partial_reply(&reply, "Hel").unwrap();
         let m = s.messages(&c).unwrap();
@@ -463,7 +535,7 @@ mod tests {
     #[test]
     fn tool_calls_sit_between_the_question_and_the_reply() {
         let mut s = Store::open_in_memory().unwrap();
-        let c = s.create_conversation("Hi", "m", None).unwrap();
+        let c = s.create_conversation("Hi", "m", With::Model).unwrap();
         let (_, reply) = s.begin_turn(&c, "Hi", "m").unwrap();
         s.add_tool_call(&reply, "1").unwrap();
         s.add_tool_call(&reply, "2").unwrap();
@@ -472,6 +544,23 @@ mod tests {
         let tool = |n: &str| (Role::Tool, Some(n.to_owned()));
         assert_eq!(calls, [(Role::User, None), tool("1"), tool("2"), (Role::Assistant, None)]);
         assert_eq!(s.conversations().unwrap()[0].last_message, "Done");
+    }
+
+    #[test]
+    fn trying_again_replaces_only_the_last_reply() {
+        let mut s = Store::open_in_memory().unwrap();
+        let c = s.create_conversation("Hi", "m", With::Model).unwrap();
+        let (_, first) = s.begin_turn(&c, "Hi", "m").unwrap();
+        s.finish_reply(&first, "One", 1, false).unwrap();
+        // Messages are ordered by time, and a test is faster than a millisecond.
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let (_, second) = s.begin_turn(&c, "More", "m").unwrap();
+        s.add_tool_call(&second, "1").unwrap();
+        s.finish_reply(&second, "Two", 1, false).unwrap();
+        let again = s.begin_again(&c, "n").unwrap();
+        s.finish_reply(&again, "Three", 1, false).unwrap();
+        let texts = s.messages(&c).unwrap().into_iter().map(|m| m.content).collect::<Vec<_>>();
+        assert_eq!(texts, ["Hi", "One", "More", "Three"]);
     }
 
     #[test]
@@ -504,7 +593,7 @@ mod tests {
     #[test]
     fn deleting_a_conversation_deletes_its_messages() {
         let mut s = Store::open_in_memory().unwrap();
-        let c = s.create_conversation("Hi", "m", None).unwrap();
+        let c = s.create_conversation("Hi", "m", With::Model).unwrap();
         s.begin_turn(&c, "Hi", "m").unwrap();
         s.delete_conversation(&c).unwrap();
         assert!(s.messages(&c).unwrap().is_empty());

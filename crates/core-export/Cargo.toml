@@ -1,0 +1,19 @@
+[package]
+name = "core-export"
+description = "Turns chats into Markdown, PDF and Excel files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+krilla = { version = "0.8", default-features = false, features = ["raster-images"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+rust_xlsxwriter = { version = "0.96", features = ["chrono"] }
+rustybuzz = "0.20"
+thiserror.workspace = true
+unicode-linebreak = "0.1"
+
+[dev-dependencies]
+calamine = "0.36"

@@ -1,7 +1,7 @@
 use api::{Download, DownloadState};
 use leptos::prelude::*;
 
-use crate::app::{Model, Screen};
+use crate::app::Model;
 use crate::icons::{self, Icon};
 
 #[component]
@@ -37,6 +37,9 @@ pub fn DownloadScreen() -> impl IntoView {
         }
         DownloadState::Queued => "Starting".to_owned(),
         DownloadState::Downloading => download.with(|d| d.as_ref().map(time_left).unwrap_or_default()),
+        DownloadState::Waiting if model.settings.with(|s| s.as_ref().is_some_and(|s| s.wifi_only)) => {
+            "Waiting for Wi-Fi. It will carry on by itself.".to_owned()
+        }
         DownloadState::Waiting => "No connection. It will carry on by itself.".to_owned(),
         DownloadState::Verifying => "Checking the file is intact".to_owned(),
         DownloadState::Paused => "Paused. It will carry on from here.".to_owned(),
@@ -96,7 +99,7 @@ pub fn DownloadScreen() -> impl IntoView {
                     "Cancel"
                 </button>
             </div>
-            <button class="primary large" on:click=move |_| model.screen.set(Screen::Chat)>
+            <button class="primary large" on:click=move |_| model.home()>
                 "Browse the app"
             </button>
         </main>

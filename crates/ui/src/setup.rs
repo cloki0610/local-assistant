@@ -4,9 +4,10 @@ use api::{CatalogItem, DownloadState, Fit};
 use leptos::prelude::*;
 
 use crate::app::{APP_NAME, Model, Screen};
-use crate::chat::Problem;
 use crate::download::percent;
 use crate::icons::{self, Icon};
+use crate::page::{Page, Switch};
+use crate::text::{gigabytes, license};
 
 pub const DISCLAIMER: &str = "AI answers can be wrong. Check important ones.";
 
@@ -27,7 +28,7 @@ pub fn Welcome() -> impl IntoView {
             </div>
             <h1>"An assistant that lives on your phone"</h1>
             <p class="lead">"It runs on your phone. Nothing you type leaves it."</p>
-            <button class="primary large" on:click=move |_| model.screen.set(Screen::Picker)>
+            <button class="primary large" on:click=move |_| model.go(Screen::Picker)>
                 "Get started"
             </button>
             <p class="hint centered">{DISCLAIMER}</p>
@@ -38,9 +39,6 @@ pub fn Welcome() -> impl IntoView {
 #[component]
 pub fn Picker() -> impl IntoView {
     let model = expect_context::<Model>();
-    let back = move |_| {
-        model.screen.set(if model.active_model().is_some() { Screen::Chat } else { Screen::Welcome });
-    };
     let of_fit = move |too_large: bool| {
         model.catalog.with(|c| {
             c.iter()
@@ -52,27 +50,29 @@ pub fn Picker() -> impl IntoView {
     };
     let ram = move || model.catalog.with(|c| c.as_ref().map_or(0, |c| c.ram_bytes / 1_000_000_000));
     view! {
-        <div class="screen">
-            <header class="bar">
-                <button class="icon" aria-label="Back" on:click=back>
-                    <Icon path=icons::BACK />
-                </button>
-                <h1>"Choose a model"</h1>
-                <span class="icon"></span>
-            </header>
-            <main class="scroll picker">
-                <p class="quiet">
-                    "Your phone has " {ram}
-                    " GB of memory. The bar shows how much of it each model fills. Up to the first mark is best, past the second is too much."
-                </p>
-                <p class="notice">
-                    "For now, downloads use any connection, including mobile data, and need the app open."
-                </p>
-                {move || model.error.get().map(|error| view! { <Problem error /> })}
-                {move || of_fit(false).into_iter().map(|m| view! { <ModelCard item=m /> }).collect_view()}
-                {move || of_fit(true).into_iter().map(|m| view! { <TooLarge item=m /> }).collect_view()}
-            </main>
-        </div>
+        <Page title="Choose a model" class="picker">
+            <p class="quiet">
+                "Your phone has " {ram}
+                " GB of memory. The bar shows how much of it each model fills. Up to the first mark is best, past the second is too much."
+            </p>
+            <WifiOnly label="Download on Wi-Fi only" />
+            {move || of_fit(false).into_iter().map(|m| view! { <ModelCard item=m /> }).collect_view()}
+            {move || of_fit(true).into_iter().map(|m| view! { <TooLarge item=m /> }).collect_view()}
+        </Page>
+    }
+}
+
+#[component]
+pub fn WifiOnly(label: &'static str) -> impl IntoView {
+    let model = expect_context::<Model>();
+    let on = Signal::derive(move || model.settings.with(|s| s.as_ref().is_none_or(|s| s.wifi_only)));
+    let toggle = move || model.change_settings(|s| s.wifi_only = !s.wifi_only);
+    view! {
+        <section class="card line">
+            <Icon path=icons::WIFI />
+            <span class="grow name">{label}</span>
+            <Switch label on toggle />
+        </section>
     }
 }
 
@@ -120,7 +120,10 @@ fn CardButton(id: String, name: String, installed: bool) -> impl IntoView {
         Some(d) => format!("{}%", percent(&d)),
     };
     let tap = move |_| match download.get_untracked() {
-        _ if installed => model.use_model(key.get_value()),
+        _ if installed => {
+            model.use_model(key.get_value());
+            model.home();
+        }
         None => model.start_download(key.get_value()),
         Some(_) => model.show_download(key.get_value()),
     };
@@ -143,17 +146,5 @@ fn TooLarge(item: CatalogItem) -> impl IntoView {
             </div>
             <span class="badge">"Too large"</span>
         </section>
-    }
-}
-
-pub fn gigabytes(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / 1e9)
-}
-
-fn license(id: &str) -> &'static str {
-    match id {
-        "apache-2.0" => "Apache 2.0",
-        "mit" => "MIT",
-        _ => "Unknown",
     }
 }

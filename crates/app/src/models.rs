@@ -1,5 +1,7 @@
 use std::path::Path;
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use api::{AppError, EVENT_ENGINE_STATE, EngineState, EngineStatus, ErrorCode};
 use core_engine::LoadOptions;
@@ -11,6 +13,9 @@ use crate::state::{AppState, engine_error, lock, store_error};
 
 /// Phones with at least this much memory get the longer context.
 const LONG_CONTEXT_RAM: u64 = 8_000_000_000;
+
+/// How long the app can be out of sight before the model is unloaded.
+const UNLOAD_AFTER: Duration = Duration::from_secs(5 * 60);
 
 /// Paths are saved relative to the data folder, because iOS moves the folder on updates.
 pub fn relative_path(id: &str) -> String {
@@ -72,6 +77,88 @@ pub fn activate(app: &AppHandle, id: &str) -> Result<(), AppError> {
     }
     ensure_loaded(app, &model)?;
     state.store().set_active_model(id).map_err(store_error)
+}
+
+/// Deletes an installed model and returns how many bytes that freed. One always stays.
+pub fn delete(app: &AppHandle, id: &str) -> Result<u64, AppError> {
+    let state = app.state::<AppState>();
+    let installed = state.store().installed_models().map_err(store_error)?;
+    let Some(model) = installed.iter().find(|m| m.id == id) else { return Ok(0) };
+    let Some(other) = installed.iter().find(|m| m.id != id) else {
+        return Err(AppError::new(ErrorCode::NoModel, "Add another model first. The app needs one."));
+    };
+    if model.active {
+        activate(app, &other.id)?;
+    }
+    remove(&state, model)?;
+    forget_found(&state, id)?;
+    Ok(model.size_bytes)
+}
+
+/// Takes a model the user found off the list. Does nothing to our own models.
+pub fn forget_found(state: &AppState, id: &str) -> Result<(), AppError> {
+    let catalog = state.catalog();
+    if catalog.get(id).is_some_and(|m| m.found) {
+        state.store().remove_found_model(id).map_err(store_error)?;
+        state.set_catalog((*catalog).clone()).map_err(store_error)?;
+    }
+    Ok(())
+}
+
+/// Gets rid of a damaged file, even of the only model, and downloads it again.
+pub fn replace(app: &AppHandle, id: &str) -> Result<(), AppError> {
+    let state = app.state::<AppState>();
+    let installed = state.store().installed_models().map_err(store_error)?;
+    if let Some(model) = installed.iter().find(|m| m.id == id) {
+        remove(&state, model)?;
+    }
+    crate::downloads::start(app, id)
+}
+
+fn remove(state: &AppState, model: &InstalledModel) -> Result<(), AppError> {
+    let mut engine = state.engine.write().unwrap_or_else(PoisonError::into_inner);
+    if engine.model_id.as_ref() == Some(&model.id) {
+        engine.llm.unload();
+        engine.model_id = None;
+    }
+    // First the file: if the app dies in between, the next start notices that it is gone.
+    if let Err(e) = std::fs::remove_file(state.data_dir.join(&model.file_path))
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(AppError::new(ErrorCode::Internal, format!("The file couldn’t be deleted. {e}")));
+    }
+    state.store().remove_model(&model.id).map_err(store_error)
+}
+
+/// Frees the memory the model uses, unless it is writing. The next message loads it again.
+pub fn unload(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    // A reply being written holds the lock, and so does a model being loaded.
+    let Ok(mut engine) = state.engine.try_write() else { return };
+    if lock(&state.generating).is_none() && engine.model_id.take().is_some() {
+        engine.llm.unload();
+        set_state(app, EngineStatus::Unloaded, None);
+    }
+}
+
+/// Frees the memory after the app has been out of sight for a while, and gets
+/// the model ready again when the user comes back.
+pub fn visible(app: &AppHandle, visible: bool) {
+    let state = app.state::<AppState>();
+    let visit = state.visits.fetch_add(1, Ordering::SeqCst) + 1;
+    if visible {
+        if state.engine.try_read().is_ok_and(|e| e.model_id.is_none()) {
+            load_active(app);
+        }
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(UNLOAD_AFTER);
+        if app.state::<AppState>().visits.load(Ordering::SeqCst) == visit {
+            unload(&app);
+        }
+    });
 }
 
 /// How much the model can keep in mind, in tokens.

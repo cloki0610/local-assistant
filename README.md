@@ -16,6 +16,7 @@ models with [llama.cpp](https://github.com/ggml-org/llama.cpp).
 | `core-models` | Model catalog, license rules, memory limits |
 | `core-store` | SQLite: conversations, settings, installed models, downloads |
 | `core-skills` | Built-in tools, and the prompt an agent gives the model |
+| `core-export` | Chats as Markdown, PDF or Excel files |
 | `platform` | Memory and CPU facts from the operating system |
 | `api` | Types shared by the app and the UI |
 | `app` | Tauri commands and events |
@@ -42,12 +43,16 @@ The `testing` feature is for development. Never ship a build with it on. It:
 - picks up files named after a catalog entry, such as `qwen3-0.6b-q4km.gguf`, from
   the app's `models` folder, without checking them. On Linux that is
   `~/.local/share/dev.localassistant.mobile/models/`.
+- saves exported files to the folder in `FILES`, if it is set, instead of asking where.
 - reads `HF_ENDPOINT` and `CATALOG`, to download from another server or use another
   model list.
 
 For Android, install the SDK (platform 37) and NDK 27, set `ANDROID_HOME`, `NDK_HOME`
 and `ANDROID_NDK`, then run
 `tauri android build --apk --debug --target aarch64 --features testing`.
+
+After changing dependencies, run `crates/ui/licenses/make.sh` to renew the license list
+in the app.
 
 ## Test
 

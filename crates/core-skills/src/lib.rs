@@ -18,15 +18,32 @@ const SNIPPET_CHARS: usize = 200;
 pub struct Kit {
     pub id: &'static str,
     pub name: &'static str,
+    /// One line for the user.
+    pub about: &'static str,
     specs: fn() -> Vec<ToolSpec>,
 }
 
 pub const KITS: [Kit; 5] = [
-    Kit { id: "calculator", name: "Calculator", specs: calculator },
-    Kit { id: "unit_convert", name: "Unit converter", specs: unit_convert },
-    Kit { id: "date_time", name: "Date and time", specs: date_time },
-    Kit { id: "notes", name: "Notes", specs: notes },
-    Kit { id: "search_chats", name: "Search chats", specs: search_chats },
+    Kit { id: "calculator", name: "Calculator", about: "Works out sums", specs: calculator },
+    Kit {
+        id: "unit_convert",
+        name: "Unit converter",
+        about: "Length, weight, temperature and more",
+        specs: unit_convert,
+    },
+    Kit {
+        id: "date_time",
+        name: "Date and time",
+        about: "Today’s date, and days between dates",
+        specs: date_time,
+    },
+    Kit { id: "notes", name: "Notes", about: "Finds, saves, deletes. Asks before changes", specs: notes },
+    Kit {
+        id: "search_chats",
+        name: "Search chats",
+        about: "Finds past messages by keyword",
+        specs: search_chats,
+    },
 ];
 
 const fn param(name: &'static str, description: &'static str, kind: core_engine::ParamKind) -> Param {
@@ -99,7 +116,7 @@ fn search_chats() -> Vec<ToolSpec> {
 /// The tools an agent has: those its skills need, plus its extra ones.
 pub fn kits_of<'a>(agent: &AgentFields, skills: &[Skill]) -> impl Iterator<Item = &'a Kit> {
     let wanted = chosen(agent, skills)
-        .flat_map(|s| s.tools.iter())
+        .flat_map(|s| s.fields.tools.iter())
         .chain(&agent.extra_tools)
         .cloned()
         .collect::<Vec<_>>();
@@ -113,7 +130,7 @@ pub fn tools(agent: &AgentFields, skills: &[Skill]) -> Vec<ToolSpec> {
 /// The agent's instructions, then those of its skills in the agent's order.
 pub fn instructions(agent: &AgentFields, skills: &[Skill]) -> String {
     let own = agent.instructions.trim();
-    let rest = chosen(agent, skills).map(|s| s.instructions.trim());
+    let rest = chosen(agent, skills).map(|s| s.fields.instructions.trim());
     std::iter::once(own).chain(rest).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
@@ -279,7 +296,7 @@ mod tests {
     #[test]
     fn every_tool_a_starter_skill_names_exists() {
         for skill in store().skills().unwrap() {
-            for id in &skill.tools {
+            for id in &skill.fields.tools {
                 assert!(KITS.iter().any(|k| k.id == id), "{id}");
             }
         }
