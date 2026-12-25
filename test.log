@@ -1,0 +1,7 @@
+CRASH androidDevice.webView: Timeout 30000ms exceeded while waiting for event "webview"
+    at open (/home/runner/work/local-assistant/local-assistant/.github/phone/test.js:10:29)
+    at async /home/runner/work/local-assistant/local-assistant/.github/phone/test.js:21:3 {
+  log: [],
+  name: 'TimeoutError'
+}
+exit 1
