@@ -807,13 +807,15 @@ fn follow_keyboard() {
         }
         let page = window().inner_height().ok().and_then(|h| h.as_f64()).unwrap_or_default();
         let covered = (page - visible.height()).max(0.0).round();
+        let chat = document().query_selector(".messages").ok().flatten();
+        let scrolled = chat.as_ref().map_or(0, |c| c.scroll_top());
         if let Some(root) = document().document_element() {
             let style = root.unchecked_ref::<web_sys::HtmlElement>().style();
             let _ = style.set_property("--keyboard", &format!("{covered}px"));
         }
         // Keeps the last lines of the chat above the keyboard.
-        if let Ok(Some(chat)) = document().query_selector(".messages") {
-            chat.set_scroll_top(chat.scroll_top() + (covered - before.get()) as i32);
+        if let Some(chat) = chat {
+            chat.set_scroll_top(scrolled + (covered - before.get()) as i32);
         }
         before.set(covered);
         // The system may have moved the page up before it got smaller.
