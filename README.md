@@ -63,3 +63,8 @@ in the app.
 cargo test --workspace
 TEST_MODEL=/path/to/qwen3-0.6b.gguf cargo test -p core-engine   # also runs a real model
 ```
+
+The tests need no phone, window or network. Those of `app` run the whole core against a stand-in model and a
+stand-in Hugging Face server (`crates/app/src/testing.rs`). Those of `ui` run the logic behind the screens
+against a stand-in core (`crates/ui/src/testing.rs`). Not covered are how the screens look, and the few lines
+in `platform` that call Android and iOS.

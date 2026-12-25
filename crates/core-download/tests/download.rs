@@ -207,3 +207,24 @@ fn it_waits_for_a_connection_it_may_use_and_carries_on() {
     assert_eq!(events[0], Event::Waiting);
     assert!(case.finished());
 }
+
+#[test]
+fn a_part_file_that_is_too_long_is_fetched_again() {
+    let server = serve(&[Reply::Whole]);
+    let case = Case::new("long", &server);
+    std::fs::write(part_path(&case.req.dest), vec![9; SIZE + 1]).unwrap();
+    assert_eq!(case.run().0.unwrap(), Outcome::Ready);
+    assert!(case.finished());
+    assert_eq!(server.ranges.lock().unwrap()[..], [None]);
+}
+
+#[test]
+fn a_download_stopped_before_it_starts_asks_for_nothing() {
+    let server = serve(&[Reply::Whole]);
+    let case = Case::new("early", &server);
+    let stop = StopToken::default();
+    stop.stop();
+    let result = Client::default().download(&case.req, &stop, &mut |_| {});
+    assert_eq!(result.unwrap(), Outcome::Stopped);
+    assert!(server.ranges.lock().unwrap().is_empty());
+}

@@ -115,3 +115,17 @@ pub fn flip(list: &mut Vec<String>, id: &str) {
         None => list.push(id.to_owned()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::flip;
+
+    #[test]
+    fn a_second_tap_undoes_the_first() {
+        let mut list = vec!["a".to_owned()];
+        flip(&mut list, "b");
+        assert_eq!(list, ["a", "b"]);
+        flip(&mut list, "a");
+        assert_eq!(list, ["b"]);
+    }
+}

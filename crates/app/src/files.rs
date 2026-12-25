@@ -8,10 +8,11 @@ use api::{AppError, ErrorCode, ExportFormat};
 use core_export::{Chat, Entry, Format, Who};
 use core_store::{Role, SkillFields};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::{FsExt, OpenOptions};
 
+use crate::AppHandle;
 use crate::agents;
 use crate::state::{AppState, store_error};
 
@@ -22,38 +23,7 @@ const MAX_SKILL_BYTES: usize = 100_000;
 
 /// Returns the name of the saved file, or `None` if the user changed their mind.
 pub fn export(app: &AppHandle, ids: &[String], format: ExportFormat) -> Result<Option<String>, AppError> {
-    let state = app.state::<AppState>();
-    let catalog = state.catalog();
-    let chats = {
-        let store = state.store();
-        let titles = store.conversations().map_err(store_error)?;
-        let mut chats = Vec::new();
-        for id in ids {
-            let Some(c) = titles.iter().find(|c| c.id == *id) else { continue };
-            let entries = store
-                .messages(id)
-                .map_err(store_error)?
-                .into_iter()
-                .filter_map(|m| {
-                    let name = |id: String| catalog.get(&id).map_or(id, |m| m.name.clone());
-                    let (who, text) = match m.role {
-                        Role::User => (Who::User, m.content),
-                        Role::Assistant => (Who::Assistant, m.content),
-                        Role::Tool => {
-                            let tool = agents::shown(m.tool_call.as_deref()?)?;
-                            (
-                                Who::Tool { name: tool.name, input: tool.input },
-                                tool.result.unwrap_or_default(),
-                            )
-                        }
-                    };
-                    Some(Entry { who, at: m.created_at, text, model: m.model_id.map(name), tokens: m.tokens })
-                })
-                .collect();
-            chats.push(Chat { title: c.title.clone(), entries });
-        }
-        chats
-    };
+    let chats = read_chats(&app.state::<AppState>(), ids)?;
     let format = match format {
         ExportFormat::Markdown => Format::Markdown,
         ExportFormat::Pdf => Format::Pdf,
@@ -62,6 +32,35 @@ pub fn export(app: &AppHandle, ids: &[String], format: ExportFormat) -> Result<O
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let bytes = core_export::export(&chats, format, now).map_err(cant_save)?;
     save(app, &core_export::file_name(&chats, format, now), &bytes)
+}
+
+fn read_chats(state: &AppState, ids: &[String]) -> Result<Vec<Chat>, AppError> {
+    let catalog = state.catalog();
+    let store = state.store();
+    let titles = store.conversations().map_err(store_error)?;
+    let mut chats = Vec::new();
+    for id in ids {
+        let Some(c) = titles.iter().find(|c| c.id == *id) else { continue };
+        let entries = store
+            .messages(id)
+            .map_err(store_error)?
+            .into_iter()
+            .filter_map(|m| {
+                let name = |id: String| catalog.get(&id).map_or(id, |m| m.name.clone());
+                let (who, text) = match m.role {
+                    Role::User => (Who::User, m.content),
+                    Role::Assistant => (Who::Assistant, m.content),
+                    Role::Tool => {
+                        let tool = agents::shown(m.tool_call.as_deref()?)?;
+                        (Who::Tool { name: tool.name, input: tool.input }, tool.result.unwrap_or_default())
+                    }
+                };
+                Some(Entry { who, at: m.created_at, text, model: m.model_id.map(name), tokens: m.tokens })
+            })
+            .collect();
+        chats.push(Chat { title: c.title.clone(), entries });
+    }
+    Ok(chats)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -166,6 +165,30 @@ fn test_folder() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{TALKER, TestApp};
+
+    #[test]
+    fn a_chat_is_exported_with_its_tools_and_model_names() {
+        let app = TestApp::new(&[TALKER]);
+        let state = app.app_state();
+        let id = {
+            let mut store = state.store();
+            let id = store.create_conversation("6 times 7?", TALKER, Default::default()).unwrap();
+            let (_, reply) = store.begin_turn(&id, "6 times 7?", TALKER).unwrap();
+            let call =
+                r#"{"name":"calculator","arguments":{"expression":"6 * 7"},"result":"42","confirmed":null}"#;
+            store.add_tool_call(&reply, call).unwrap();
+            store.finish_reply(&reply, "It is 42.", 4, false).unwrap();
+            id
+        };
+        let chats = read_chats(state, &[id, "deleted".into()]).unwrap();
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0].title, "6 times 7?");
+        let texts = chats[0].entries.iter().map(|e| e.text.as_str()).collect::<Vec<_>>();
+        assert_eq!(texts, ["6 times 7?", "42", "It is 42."]);
+        assert_eq!(chats[0].entries[1].who, Who::Tool { name: "Calculator".into(), input: "6 * 7".into() });
+        assert_eq!(chats[0].entries[2].model.as_deref(), Some("The talker model"));
+    }
 
     #[test]
     fn a_shared_skill_reads_back_and_other_files_are_refused() {

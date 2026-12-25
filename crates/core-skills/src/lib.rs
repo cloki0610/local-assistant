@@ -263,6 +263,7 @@ fn number(n: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core_store::With;
     use serde_json::{Value, json};
 
     fn call(name: &str, args: Value) -> ToolCall {
@@ -355,5 +356,60 @@ mod tests {
     #[test]
     fn a_tool_that_does_not_exist_is_an_error() {
         assert!(run(&call("rm", json!({})), &store(), "").is_err());
+    }
+
+    #[test]
+    fn units_are_converted_and_named() {
+        let convert = |args: Value| run(&call("unit_convert", args), &store(), "");
+        let args = json!({ "value": 100, "from": "celsius", "to": "°F" });
+        assert_eq!(convert(args).unwrap(), "212 °F");
+        assert!(convert(json!({ "value": "ten", "from": "km", "to": "m" })).unwrap_err().contains("number"));
+        assert!(convert(json!({ "value": 10, "from": "km" })).unwrap_err().contains("to is missing"));
+    }
+
+    #[test]
+    fn notes_are_found_by_words_and_cut_short() {
+        let s = store();
+        let search = |words: &str| run(&call("notes_search", json!({ "words": words })), &s, "").unwrap();
+        assert_eq!(search("boiler"), "No notes found.");
+        s.save_note("Boiler", "Thursday\n  at 10").unwrap();
+        s.save_note("Story", &"word ".repeat(100)).unwrap();
+        assert_eq!(search("boiler"), "Boiler: Thursday at 10");
+        let story = search("story");
+        assert!(story.ends_with('…') && story.chars().count() < 220, "{story}");
+        for n in 0..10 {
+            s.save_note(&format!("List {n}"), "").unwrap();
+        }
+        assert_eq!(search("").lines().count(), SEARCH_RESULTS);
+    }
+
+    #[test]
+    fn a_part_of_a_title_is_enough_if_only_one_note_has_it() {
+        let s = store();
+        s.save_note("Boiler service", "Thursday").unwrap();
+        s.save_note("Shopping", "Milk").unwrap();
+        let read = |title: &str| run(&call("notes_read", json!({ "title": title })), &s, "");
+        assert_eq!(read("boiler").unwrap(), "Boiler service\nThursday");
+        assert!(read("holiday").is_err());
+        assert!(read(" ").unwrap_err().contains("title is missing"));
+    }
+
+    #[test]
+    fn a_note_that_only_repeats_its_title_is_asked_about_once() {
+        let save = call("notes_save", json!({ "title": "Buy milk", "body": "Buy milk" }));
+        let question = question(&save, &store()).unwrap().unwrap();
+        assert_eq!((question.heading.as_str(), question.body.as_str()), ("Buy milk", ""));
+    }
+
+    #[test]
+    fn earlier_chats_are_searched_but_not_the_open_one() {
+        let mut s = store();
+        let old = s.create_conversation("Pasta for two", "m", With::Model).unwrap();
+        s.begin_turn(&old, "How much pasta for two?", "m").unwrap();
+        let open = s.create_conversation("Again", "m", With::Model).unwrap();
+        s.begin_turn(&open, "What did you say about pasta?", "m").unwrap();
+        let search = |words: &str| run(&call("search_chats", json!({ "words": words })), &s, &open).unwrap();
+        assert_eq!(search("pasta"), "Pasta for two: How much pasta for two?");
+        assert_eq!(search("boiler"), "Nothing found.");
     }
 }

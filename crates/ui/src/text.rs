@@ -68,6 +68,8 @@ mod tests {
     #[test]
     fn numbers_and_days_read_well() {
         assert_eq!(thousands(4000), "4,000");
+        assert_eq!(gigabytes(1_150_000_000), "1.1 GB");
+        assert_eq!((license("mit"), license("llama3")), ("MIT", "Unknown"));
         assert_eq!(count(1, "tool"), "1 tool");
         assert_eq!(count(3, "tool"), "3 tools");
         let name = |day| day_name(day, (2026, 0, 1), (2025, 11, 31));

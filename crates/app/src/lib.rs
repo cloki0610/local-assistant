@@ -7,14 +7,23 @@ mod hub;
 mod models;
 mod settings;
 mod state;
+#[cfg(test)]
+mod testing;
 
 use tauri::Manager;
 
 use state::AppState;
 
+#[cfg(not(test))]
+type Runtime = tauri::Wry;
+/// Tests run without a window.
+#[cfg(test)]
+type Runtime = tauri::test::MockRuntime;
+type AppHandle = tauri::AppHandle<Runtime>;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    tauri::Builder::<Runtime>::new()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())

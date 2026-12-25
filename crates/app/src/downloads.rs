@@ -20,8 +20,9 @@ use core_download::{
 use core_models::{Fit, Model, Source};
 use core_store::{Download, DownloadState, InstalledModel};
 use platform::background::{self, Failure, Job, Status};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{Emitter, Manager};
 
+use crate::AppHandle;
 use crate::models::{self, relative_path};
 use crate::settings;
 use crate::state::{AppState, lock, store_error};
@@ -458,6 +459,7 @@ fn delete_part(state: &AppState, model_id: &str) {
     let _ = std::fs::remove_file(part_path(&dest(state, model_id)));
 }
 
+#[cfg(not(test))]
 pub fn hugging_face() -> String {
     if cfg!(feature = "testing")
         && let Ok(url) = std::env::var("HF_ENDPOINT")
@@ -466,6 +468,9 @@ pub fn hugging_face() -> String {
     }
     "https://huggingface.co".into()
 }
+
+#[cfg(test)]
+pub use crate::testing::server as hugging_face;
 
 fn to_api(state: &AppState, d: Download) -> api::Download {
     let background = in_background(&dest(state, &d.model_id));
@@ -489,4 +494,174 @@ fn to_api(state: &AppState, d: Download) -> api::Download {
 
 fn emit(app: &AppHandle, download: api::Download) {
     let _ = app.emit(EVENT_DOWNLOAD, download);
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::testing::{HUGE, ONLINE, PLAIN, Reply, TALKER, TestApp, file, starts, until};
+
+    fn state_of(app: &TestApp) -> Option<DownloadState> {
+        find(app.app_state(), ONLINE).unwrap().map(|d| d.state)
+    }
+
+    fn wait_until(app: &TestApp, state: Option<DownloadState>) {
+        until(&format!("{state:?}"), || (state_of(app) == state).then_some(()));
+    }
+
+    fn wait_for_bytes(app: &TestApp) {
+        let partly = |d: &api::Download| d.state == api::DownloadState::Downloading && d.bytes_done > 0;
+        until("the first bytes", || app.events(EVENT_DOWNLOAD).into_iter().find(partly));
+    }
+
+    fn part(app: &TestApp) -> PathBuf {
+        part_path(&app.model_file(ONLINE))
+    }
+
+    fn worker_is_idle(app: &TestApp) {
+        until("the worker to stop", || (!lock(&app.app_state().downloads.0).running).then_some(()));
+    }
+
+    #[test]
+    fn the_first_model_is_ready_to_chat_when_it_arrives() {
+        let app = TestApp::new(&[]);
+        app.serve_file(Reply::Body(file()));
+        start(&app, ONLINE).unwrap();
+        until("the model to load", || (app.engine.loaded() == [ONLINE]).then_some(()));
+        assert_eq!(app.installed(), ["online*"]);
+        assert_eq!(std::fs::read(app.model_file(ONLINE)).unwrap(), file());
+        assert_eq!(state_of(&app), None);
+        let last = app.events::<api::Download>(EVENT_DOWNLOAD).pop().unwrap();
+        assert_eq!((last.state, last.bytes_done), (api::DownloadState::Ready, file().len() as u64));
+
+        // Asking for it again does nothing.
+        start(&app, ONLINE).unwrap();
+        assert_eq!(state_of(&app), None);
+    }
+
+    #[test]
+    fn a_second_model_does_not_take_over() {
+        let app = TestApp::new(&[PLAIN]);
+        app.serve_file(Reply::Body(file()));
+        start(&app, ONLINE).unwrap();
+        until("the model", || (app.installed().len() == 2).then_some(()));
+        worker_is_idle(&app);
+        assert!(app.installed().contains(&"plain*".to_owned()));
+        assert!(app.engine.loaded().is_empty());
+    }
+
+    #[test]
+    fn a_paused_download_carries_on_where_it_stopped() {
+        let app = TestApp::new(&[]);
+        app.serve_file(Reply::Slow(file()));
+        start(&app, ONLINE).unwrap();
+        wait_for_bytes(&app);
+        pause(&app, ONLINE).unwrap();
+        worker_is_idle(&app);
+        assert_eq!(state_of(&app), Some(DownloadState::Paused));
+        let kept = std::fs::metadata(part(&app)).unwrap().len();
+        assert!((1..file().len() as u64).contains(&kept));
+
+        app.serve_file(Reply::Body(file()));
+        start(&app, ONLINE).unwrap();
+        until("the model", || (app.installed().len() == 1).then_some(()));
+        assert_eq!(std::fs::read(app.model_file(ONLINE)).unwrap(), file());
+        assert_eq!(starts(&format!("{}/resolve", app.repo())), [0, kept as usize]);
+    }
+
+    #[test]
+    fn a_cancelled_download_leaves_nothing_behind() {
+        let app = TestApp::new(&[]);
+        app.serve_file(Reply::Slow(file()));
+        start(&app, ONLINE).unwrap();
+        wait_for_bytes(&app);
+        cancel(&app, ONLINE).unwrap();
+        worker_is_idle(&app);
+        assert_eq!(state_of(&app), None);
+        assert!(!part(&app).exists() && !app.model_file(ONLINE).exists());
+        let last = app.events::<api::Download>(EVENT_DOWNLOAD).pop().unwrap();
+        assert_eq!(last.state, api::DownloadState::Cancelled);
+        cancel(&app, ONLINE).unwrap();
+    }
+
+    #[test]
+    fn cancelling_a_paused_download_deletes_its_part() {
+        let app = TestApp::new(&[]);
+        std::fs::write(part(&app), "half").unwrap();
+        let row = Download {
+            model_id: ONLINE.into(),
+            state: DownloadState::Paused,
+            bytes_done: 4,
+            bytes_total: 8,
+            error: None,
+        };
+        app.app_state().store().save_download(&row).unwrap();
+        cancel(&app, ONLINE).unwrap();
+        assert!(!part(&app).exists());
+    }
+
+    #[test]
+    fn a_failure_says_what_happened_and_can_be_tried_again() {
+        let app = TestApp::new(&[]);
+        let mut damaged = file();
+        damaged[100] ^= 1;
+        for (reply, expected) in
+            [(Reply::Status(404), GONE), (Reply::Body(damaged), "The download was damaged. Try again.")]
+        {
+            app.serve_file(reply);
+            start(&app, ONLINE).unwrap();
+            wait_until(&app, Some(DownloadState::Failed));
+            worker_is_idle(&app);
+            assert_eq!(list(&app).unwrap()[0].error.as_deref(), Some(expected));
+            assert!(app.installed().is_empty());
+        }
+        app.serve_file(Reply::Body(file()));
+        start(&app, ONLINE).unwrap();
+        until("the model", || (app.installed() == ["online*"]).then_some(()));
+    }
+
+    #[test]
+    fn a_model_whose_license_is_no_longer_open_is_refused() {
+        let app = TestApp::new(&[]);
+        app.serve_file(Reply::Body(file()));
+        app.serve_info(json!({ "gated": false, "cardData": { "license": "other" } }).into());
+        start(&app, ONLINE).unwrap();
+        wait_until(&app, Some(DownloadState::Failed));
+        assert!(list(&app).unwrap()[0].error.as_ref().unwrap().contains("license isn’t open"));
+        assert!(starts(&format!("{}/resolve", app.repo())).is_empty(), "nothing was downloaded");
+    }
+
+    #[test]
+    fn what_cannot_work_is_refused_at_once() {
+        let app = TestApp::new(&[]);
+        assert_eq!(start(&app, "unknown").unwrap_err().code, ErrorCode::NoModel);
+        assert_eq!(start(&app, TALKER).unwrap_err().code, ErrorCode::NoModel, "it has no address");
+        assert_eq!(start(&app, HUGE).unwrap_err().code, ErrorCode::OutOfMemory);
+        assert!(list(&app).unwrap().is_empty());
+        pause(&app, ONLINE).unwrap();
+    }
+
+    #[test]
+    fn only_what_was_going_is_resumed_at_the_next_start() {
+        let app = TestApp::new(&[PLAIN]);
+        app.serve_file(Reply::Body(file()));
+        let row = |model_id: &str, state| Download {
+            model_id: model_id.into(),
+            state,
+            bytes_done: 0,
+            bytes_total: 8,
+            error: None,
+        };
+        let state = app.app_state();
+        state.store().save_download(&row(ONLINE, DownloadState::Downloading)).unwrap();
+        state.store().save_download(&row(TALKER, DownloadState::Paused)).unwrap();
+        state.store().save_download(&row("dropped-from-the-list", DownloadState::Queued)).unwrap();
+        resume_all(&app);
+        until("the model", || (app.installed().len() == 2).then_some(()));
+        let left = list(&app).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!((left[0].model_id.as_str(), left[0].state), (TALKER, api::DownloadState::Paused));
+    }
 }

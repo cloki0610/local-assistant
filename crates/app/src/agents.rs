@@ -12,8 +12,9 @@ use core_models::ToolCalling;
 use core_store::{AgentFields, InstalledModel, Skill, SkillFields};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{Emitter, Manager};
 
+use crate::AppHandle;
 use crate::settings;
 use crate::state::{AppState, lock, store_error};
 
@@ -301,7 +302,45 @@ mod tests {
         assert!(checked(named("  ")).is_err());
         assert!(checked(named(&"é".repeat(40))).is_ok());
         assert!(checked(named(&"é".repeat(41))).is_err());
+        let instructions = "x".repeat(INSTRUCTION_CHARS + 1);
+        assert!(checked(api::AgentFields { instructions, ..named("A") }).is_err());
         let skills = vec![String::new(); 6];
         assert!(checked(api::AgentFields { skills, ..named("A") }).is_err());
+    }
+
+    #[test]
+    fn skills_outside_the_limits_are_refused() {
+        let named = |name: &str| api::SkillFields { name: name.into(), ..Default::default() };
+        let starters = vec!["Hi".into(), " ".into()];
+        let skill = checked_skill(api::SkillFields { starters, ..named(" Sums ") }).unwrap();
+        assert_eq!((skill.name.as_str(), skill.starters), ("Sums", vec!["Hi".to_owned()]));
+        for bad in [
+            named(" "),
+            named(&"x".repeat(NAME_CHARS + 1)),
+            api::SkillFields { description: "x".repeat(DESCRIPTION_CHARS + 1), ..named("A") },
+            api::SkillFields { instructions: "x".repeat(INSTRUCTION_CHARS + 1), ..named("A") },
+            api::SkillFields { starters: vec!["Hi".into(); MAX_STARTERS + 1], ..named("A") },
+        ] {
+            assert!(checked_skill(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn every_built_in_tool_has_a_name_for_the_screen() {
+        let all = AgentFields {
+            extra_tools: core_skills::KITS.iter().map(|k| k.id.to_owned()).collect(),
+            ..AgentFields::default()
+        };
+        for tool in core_skills::tools(&all, &[]) {
+            let shown = describe(&ToolCall { name: tool.name.into(), args: json!({}) });
+            assert!(core_skills::KITS.iter().any(|k| k.id == shown.tool), "{}", tool.name);
+            assert_ne!(shown.name, tool.name);
+        }
+        let args = json!({ "value": 10, "from": "km", "to": "miles" });
+        let mut input = describe(&ToolCall { name: "unit_convert".into(), args }).input;
+        input.retain(|c| c != ' ');
+        let mut lines = input.lines().collect::<Vec<_>>();
+        lines.sort();
+        assert_eq!(lines, ["from:km", "to:miles", "value:10"]);
     }
 }

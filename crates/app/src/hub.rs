@@ -3,8 +3,9 @@
 use api::{AppError, EVENT_CATALOG, ErrorCode, Fit, Repo, RepoFile};
 use core_download::Client;
 use core_models::Catalog;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{Emitter, Manager};
 
+use crate::AppHandle;
 use crate::downloads::{self, hugging_face};
 use crate::state::{AppState, CATALOG_FILE, store_error};
 
@@ -97,8 +98,63 @@ pub fn encode(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::testing::{self, PLAIN, Reply, TestApp, until};
+
     #[test]
     fn addresses_are_encoded() {
-        assert_eq!(super::encode("qwen 3&x=é"), "qwen%203%26x%3D%C3%A9");
+        assert_eq!(encode("qwen 3&x=é"), "qwen%203%26x%3D%C3%A9");
+    }
+
+    /// A repository with one file that the server can hand out.
+    fn publish(repo: &str) -> Value {
+        let revision = "c".repeat(40);
+        let data = testing::file();
+        let lfs = json!({ "sha256": testing::sha256(&data), "size": data.len() });
+        let info = json!({
+            "id": repo, "sha": revision, "gated": false, "downloads": 7,
+            "cardData": { "license": "apache-2.0", "base_model": repo },
+            "siblings": [{ "rfilename": "Tiny-Q4_K_M.gguf", "lfs": lfs }, { "rfilename": "README.md" }],
+        });
+        testing::serve(&format!("/api/models/{repo}"), info.clone().into());
+        testing::serve(&format!("/{repo}/resolve/{revision}/Tiny-Q4_K_M.gguf"), Reply::Body(data));
+        info
+    }
+
+    #[test]
+    fn a_model_is_found_downloaded_and_deleted() {
+        let repo = "someone/Tiny-GGUF";
+        testing::serve("/api/models", json!([publish(repo)]).into());
+        let found = search("tiny").unwrap();
+        assert_eq!(
+            (found[0].id.as_str(), found[0].license.as_str(), found[0].downloads),
+            (repo, "apache-2.0", 7)
+        );
+        let list = files(repo).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].quant.as_str(), list[0].fit), ("Q4_K_M", Fit::Recommended));
+
+        let app = TestApp::new(&[PLAIN]);
+        assert_eq!(download(&app, repo, "other.gguf").unwrap_err().code, ErrorCode::NoModel);
+        let id = download(&app, repo, &list[0].file).unwrap();
+        until("the model", || (app.installed().len() == 2).then_some(()));
+        let state = app.app_state();
+        assert!(state.catalog().get(&id).is_some_and(|m| m.found));
+
+        crate::models::delete(&app, &id).unwrap();
+        assert!(state.catalog().get(&id).is_none());
+        assert!(state.store().found_models().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_closed_license_and_a_lost_connection_are_told_apart() {
+        let mut info = publish("someone/closed");
+        info["cardData"]["license"] = "other".into();
+        testing::serve("/api/models/someone/closed", info.into());
+        assert!(files("someone/closed").unwrap_err().message.contains("license"));
+        testing::serve("/api/models/someone/broken", Reply::Status(500));
+        assert_eq!(files("someone/broken").unwrap_err().code, ErrorCode::Network);
     }
 }

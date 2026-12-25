@@ -19,7 +19,7 @@ use crate::skills::{Notes, SkillEditor, Skills};
 /// Placeholder until the app has a name.
 pub const APP_NAME: &str = "Local Assistant";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Starting,
     Welcome,
@@ -186,14 +186,11 @@ impl Model {
     pub fn say(self, text: impl Into<String>) {
         let text = Some(text.into());
         self.toast.set(text.clone());
-        set_timeout(
-            move || {
-                if self.toast.get_untracked() == text {
-                    self.toast.set(None);
-                }
-            },
-            Duration::from_secs(3),
-        );
+        ipc::later(Duration::from_secs(3), move || {
+            if self.toast.get_untracked() == text {
+                self.toast.set(None);
+            }
+        });
     }
 
     // Calling the core
@@ -260,8 +257,7 @@ impl Model {
             self.show_download(id);
         }
         ipc::on_back_button(move || self.on_back_button()).await;
-        let _ = window_event_listener(leptos::ev::visibilitychange, move |_| {
-            let visible = !document().hidden();
+        ipc::on_visible(|visible| {
             spawn_local(async move {
                 let _ = ipc::call::<()>("app_visible", json!({ "visible": visible })).await;
             });
@@ -765,17 +761,14 @@ impl Model {
             }
         });
         let Some(new) = self.settings.get_untracked() else { return };
-        set_timeout(
-            move || {
-                if self.settings.with_untracked(|s| s.as_ref() == Some(&new)) {
-                    spawn_local(async move {
-                        let result = ipc::call("settings_set", json!({ "settings": new })).await;
-                        self.take(result, |()| {});
-                    });
-                }
-            },
-            Duration::from_millis(300),
-        );
+        ipc::later(Duration::from_millis(300), move || {
+            if self.settings.with_untracked(|s| s.as_ref() == Some(&new)) {
+                spawn_local(async move {
+                    let result = ipc::call("settings_set", json!({ "settings": new })).await;
+                    self.take(result, |()| {});
+                });
+            }
+        });
     }
 
     /// Shows the chosen theme, and keeps up with the phone's own.
@@ -877,3 +870,6 @@ pub fn App() -> impl IntoView {
         <p class="toast" role="status">{move || model.toast.get()}</p>
     }
 }
+
+#[cfg(test)]
+mod tests;

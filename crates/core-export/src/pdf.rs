@@ -532,4 +532,33 @@ mod tests {
             assert!(right <= PAGE.0 - MARGIN + 6.0 && bottom <= BOTTOM + 1.0, "{right} {bottom}");
         }
     }
+
+    /// Every piece of text on the pages of a chat with this reply, with its place, size and font.
+    fn texts(reply: &str) -> Vec<(String, f32, f32, f32, usize)> {
+        let mut chat = sample();
+        chat.entries[2].text = reply.into();
+        let fonts = Fonts::load();
+        let pages = lay_out(&fonts.shaper(), &[chat], 0);
+        let text = |mark| match mark {
+            Mark::Text { x, y, run, .. } => Some((run.text.trim().to_owned(), x, y, run.size, run.font)),
+            Mark::Box { .. } => None,
+        };
+        pages.into_iter().flatten().filter_map(text).collect()
+    }
+
+    #[test]
+    fn formatting_becomes_fonts_sizes_and_places() {
+        let all = texts(
+            "# Big\n\n## Small\n\nplain **bold** *italic* `code`  \nnext\n\n\
+             3. three\n4. four\n   - inner\n\n> quoted\n\n| h |\n|--|\n| cell |",
+        );
+        let at = |text: &str| all.iter().find(|t| t.0 == text).unwrap_or_else(|| panic!("{text} in {all:?}"));
+        let fonts = ["plain", "bold", "italic", "code", "h", "cell"].map(|t| at(t).4);
+        assert_eq!(fonts, [0, 1, 2, 3, 1, 0]);
+        assert!(at("Big").3 > at("Small").3 && at("Small").3 > at("plain").3);
+        assert_eq!(at("plain").2, at("code").2, "one line");
+        assert!(at("next").2 > at("plain").2 && at("next").1 == at("plain").1, "a new line");
+        assert!(at("3.").1 < at("three").1 && at("4.").2 == at("four").2);
+        assert!(at("inner").1 > at("four").1 && at("quoted").1 > at("plain").1);
+    }
 }

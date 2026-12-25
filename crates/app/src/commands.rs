@@ -2,10 +2,11 @@ use api::{
     Agent, AgentFields, AppError, CatalogItem, ConversationSummary, EngineState, ExportFormat, Message, Note,
     Repo, RepoFile, Role, SendReceipt, Settings, Skill, SkillFields, Theme, Tool, ToolCalling,
 };
-use tauri::{AppHandle, State};
+use tauri::State;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::AppHandle;
 use crate::state::{AppState, lock, store_error};
 use crate::{agents, chat, downloads, files, hub, models, settings};
 
@@ -350,7 +351,7 @@ pub fn app_hide() {
 /// result is whether the page should be dark, where it can't tell by itself.
 #[tauri::command(async)]
 #[cfg_attr(desktop, expect(unused_variables, reason = "only phones have such parts"))]
-pub fn theme_apply(window: tauri::WebviewWindow, theme: Theme) -> Option<bool> {
+pub fn theme_apply(window: tauri::WebviewWindow<crate::Runtime>, theme: Theme) -> Option<bool> {
     let chosen = match theme {
         Theme::System => None,
         Theme::Light => Some(false),
@@ -374,5 +375,116 @@ pub fn theme_apply(window: tauri::WebviewWindow, theme: Theme) -> Option<bool> {
 pub fn chat_stop(state: State<AppState>) {
     if let Some(cancel) = &*lock(&state.generating) {
         cancel.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tauri::Manager;
+
+    use super::*;
+    use crate::testing::{HUGE, PLAIN, TALKER, TestApp};
+
+    #[test]
+    fn the_model_list_shows_what_is_here_and_what_fits() {
+        let app = TestApp::new(&[PLAIN, TALKER]);
+        let list = catalog_list(app.state()).unwrap();
+        let get = |id: &str| list.models.iter().find(|m| m.id == id).unwrap();
+        assert!(get(PLAIN).installed && get(PLAIN).active);
+        assert!(get(TALKER).installed && !get(TALKER).active);
+        assert_eq!(
+            (get(PLAIN).tool_calling, get(TALKER).tool_calling),
+            (ToolCalling::None, ToolCalling::Native)
+        );
+        assert_eq!((get(HUGE).fit, get(HUGE).ram_percent), (api::Fit::TooLarge, 100.0));
+        assert!(!get(HUGE).installed);
+    }
+
+    #[test]
+    fn agents_are_made_changed_and_deleted() {
+        let app = TestApp::new(&[]);
+        let fields = AgentFields { name: " Cook ".into(), icon: "🍳".into(), ..Default::default() };
+        let id = agent_create(app.state(), fields).unwrap();
+        let mut agent = agents_list(app.state()).unwrap().into_iter().find(|a| a.id == id).unwrap();
+        assert_eq!(agent.fields.name, "Cook");
+        agent.fields.instructions = "Suggest dinners.".into();
+        agent_update(app.state(), agent.clone()).unwrap();
+        assert!(agents_list(app.state()).unwrap().contains(&agent));
+        agent.fields.name.clear();
+        assert!(agent_update(app.state(), agent).is_err());
+        agent_delete(app.state(), id.clone()).unwrap();
+        assert!(agents_list(app.state()).unwrap().iter().all(|a| a.id != id));
+    }
+
+    #[test]
+    fn skills_are_made_changed_and_deleted() {
+        let app = TestApp::new(&[]);
+        let starters = vec!["Go".into(), " ".into()];
+        let fields = SkillFields { name: "Rhymes".into(), starters, ..Default::default() };
+        let id = skill_create(app.state(), fields).unwrap();
+        let mut skill = skills_list(app.state()).unwrap().into_iter().find(|s| s.id == id).unwrap();
+        assert_eq!(skill.fields.starters, ["Go"], "empty ones are left out");
+        skill.fields.tools = vec!["calculator".into()];
+        skill_update(app.state(), skill.clone()).unwrap();
+        assert!(skills_list(app.state()).unwrap().contains(&skill));
+        assert!(skill_create(app.state(), SkillFields::default()).is_err());
+        skill_delete(app.state(), id.clone()).unwrap();
+        assert!(skills_list(app.state()).unwrap().iter().all(|s| s.id != id));
+    }
+
+    #[test]
+    fn an_agents_instructions_fill_part_of_the_models_memory() {
+        let app = TestApp::new(&[PLAIN]);
+        let percent = |instructions: String| {
+            let fields = AgentFields { name: "A".into(), instructions, ..Default::default() };
+            agent_prompt_percent(app.state(), fields).unwrap()
+        };
+        assert!(percent("x".repeat(4000)) > percent("Be kind.".into()));
+    }
+
+    #[test]
+    fn a_chat_can_be_renamed_read_and_deleted() {
+        let app = TestApp::new(&[PLAIN]);
+        let id = {
+            let mut store = app.app_state().store();
+            let id = store.create_conversation("Hi", PLAIN, Default::default()).unwrap();
+            let (_, reply) = store.begin_turn(&id, "Hi", PLAIN).unwrap();
+            store.add_tool_call(&reply, r#"{"name":"date_time","arguments":{},"result":"Friday"}"#).unwrap();
+            store.finish_reply(&reply, "Hello!", 2, false).unwrap();
+            id
+        };
+        conversation_rename(app.state(), id.clone(), "  Greetings ".into()).unwrap();
+        conversation_rename(app.state(), id.clone(), " ".into()).unwrap();
+        let list = conversations_list(app.state()).unwrap();
+        assert_eq!((list[0].title.as_str(), list[0].last_message.as_str()), ("Greetings", "Hello!"));
+
+        let messages = messages_list(app.state(), id.clone()).unwrap();
+        let roles = messages.iter().map(|m| m.role).collect::<Vec<_>>();
+        assert_eq!(roles, [Role::User, Role::Tool, Role::Assistant]);
+        let tool = messages[1].tool.as_ref().unwrap();
+        assert_eq!((tool.name.as_str(), tool.result.as_deref()), ("Date and time", Some("Friday")));
+
+        let skill = skills_list(app.state()).unwrap().remove(0).id;
+        conversation_set_skill(app.state(), id.clone(), Some(skill.clone())).unwrap();
+        assert_eq!(conversations_list(app.state()).unwrap()[0].skill_id, Some(skill));
+        conversation_delete(app.state(), id).unwrap();
+        assert!(conversations_list(app.state()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn notes_are_listed_and_deleted() {
+        let app = TestApp::new(&[]);
+        app.app_state().store().save_note("Milk", "Two liters").unwrap();
+        let notes = notes_list(app.state()).unwrap();
+        assert_eq!((notes[0].title.as_str(), notes[0].body.as_str()), ("Milk", "Two liters"));
+        note_delete(app.state(), notes[0].id.clone()).unwrap();
+        assert!(notes_list(app.state()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn every_tool_has_a_name_and_a_description() {
+        let tools = tools_list();
+        assert_eq!(tools.len(), 5);
+        assert!(tools.iter().all(|t| !t.name.is_empty() && !t.about.is_empty()));
     }
 }

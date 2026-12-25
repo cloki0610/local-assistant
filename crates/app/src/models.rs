@@ -7,8 +7,9 @@ use api::{AppError, EVENT_ENGINE_STATE, EngineState, EngineStatus, ErrorCode};
 use core_engine::LoadOptions;
 use core_models::Catalog;
 use core_store::{InstalledModel, Store, StoreError};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{Emitter, Manager};
 
+use crate::AppHandle;
 use crate::state::{AppState, engine_error, lock, store_error};
 
 /// Phones with at least this much memory get the longer context.
@@ -216,6 +217,77 @@ fn set_state(app: &AppHandle, status: EngineStatus, error: Option<AppError>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{HUGE, ONLINE, PLAIN, Reply, TALKER, TestApp, Turn, file, until};
+
+    fn status(app: &TestApp) -> EngineStatus {
+        lock(&app.app_state().engine_state).status
+    }
+
+    #[test]
+    fn switching_models_loads_the_new_one_and_stops_the_reply() {
+        let app = TestApp::new(&[TALKER, PLAIN]);
+        load_active(&app);
+        assert_eq!((app.engine.loaded(), status(&app)), (vec![TALKER.to_owned()], EngineStatus::Ready));
+        app.engine.will([Turn::Hang("Well")]);
+        crate::chat::send(&app, None, None, None, "Hi").unwrap();
+        until("the reply", || (app.engine.asked().len() == 1).then_some(()));
+        activate(&app, PLAIN).unwrap();
+        assert!(app.wait_for::<api::DoneEvent>(api::EVENT_DONE).stopped);
+        assert!(app.installed().contains(&"plain*".to_owned()));
+        assert_eq!(app.engine.loaded(), [TALKER, PLAIN]);
+        assert_eq!(activate(&app, ONLINE).unwrap_err().code, ErrorCode::NoModel);
+    }
+
+    #[test]
+    fn deleting_the_active_model_switches_to_another_and_the_last_one_stays() {
+        let app = TestApp::new(&[TALKER, PLAIN]);
+        load_active(&app);
+        assert_eq!(delete(&app, "unknown").unwrap(), 0);
+        assert_eq!(delete(&app, TALKER).unwrap(), 5);
+        assert!(!app.model_file(TALKER).exists());
+        assert_eq!(app.installed(), ["plain*"]);
+        assert_eq!(delete(&app, PLAIN).unwrap_err().code, ErrorCode::NoModel);
+        assert!(app.model_file(PLAIN).exists());
+    }
+
+    #[test]
+    fn a_damaged_model_is_reported_and_can_be_replaced() {
+        let app = TestApp::new(&[ONLINE]);
+        std::fs::write(app.model_file(ONLINE), "damaged").unwrap();
+        load_active(&app);
+        let state = lock(&app.app_state().engine_state).clone();
+        assert_eq!((state.status, state.error.unwrap().code), (EngineStatus::Error, ErrorCode::Load));
+
+        app.serve_file(Reply::Body(file()));
+        replace(&app, ONLINE).unwrap();
+        until("the new file to load", || (status(&app) == EngineStatus::Ready).then_some(()));
+        assert_eq!(std::fs::read(app.model_file(ONLINE)).unwrap(), file());
+    }
+
+    #[test]
+    fn memory_is_freed_but_not_during_a_reply() {
+        let app = TestApp::new(&[PLAIN]);
+        app.engine.will([Turn::Hang("Well")]);
+        crate::chat::send(&app, None, None, None, "Hi").unwrap();
+        until("the reply", || (app.engine.asked().len() == 1).then_some(()));
+        unload(&app);
+        assert_eq!(status(&app), EngineStatus::Ready);
+        crate::commands::chat_stop(app.state());
+        app.wait_for::<api::DoneEvent>(api::EVENT_DONE);
+
+        unload(&app);
+        assert_eq!(status(&app), EngineStatus::Unloaded);
+        // Coming back to the app gets it ready again.
+        visible(&app, true);
+        assert_eq!((status(&app), app.engine.loaded().len()), (EngineStatus::Ready, 2));
+    }
+
+    #[test]
+    fn only_found_models_leave_the_list() {
+        let app = TestApp::new(&[PLAIN]);
+        forget_found(app.app_state(), HUGE).unwrap();
+        assert!(app.app_state().catalog().get(HUGE).is_some());
+    }
 
     fn installed(id: &str) -> InstalledModel {
         InstalledModel {

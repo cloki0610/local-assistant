@@ -164,6 +164,14 @@ mod tests {
     }
 
     #[test]
+    fn code_in_a_tool_result_does_not_end_its_block() {
+        let mut chat = sample();
+        chat.entries[1].text = "```\nlet x;\n```".into();
+        let text = String::from_utf8(export(&[chat], Format::Markdown, 0).unwrap()).unwrap();
+        assert!(text.contains("Result:\n\n````\n```\nlet x;\n```\n````\n"), "{text}");
+    }
+
+    #[test]
     fn excel_has_a_sheet_for_each_chat_and_a_row_for_each_entry() {
         use calamine::{Data, Reader, Xlsx};
         let bytes = export(&[sample(), sample()], Format::Excel, 0).unwrap();

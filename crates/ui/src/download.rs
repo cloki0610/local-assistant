@@ -171,5 +171,6 @@ mod tests {
         assert_eq!(time_left(&download(506_000_000, 5.6e6)), "About 2 minutes left");
         assert_eq!(time_left(&download(1_099_000_000, 5.6e6)), "Less than a minute left");
         assert_eq!(time_left(&download(0, 1e5)), "About 3 hours left");
+        assert_eq!(time_left(&download(0, 1000.0)), "", "too slow to tell");
     }
 }

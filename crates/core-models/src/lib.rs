@@ -210,6 +210,15 @@ mod tests {
     }
 
     #[test]
+    fn rejects_two_entries_with_one_id() {
+        let mut list: serde_json::Value = serde_json::from_str(&with("name", "B")).unwrap();
+        let copy = list["models"][0].clone();
+        list["models"].as_array_mut().unwrap().push(copy);
+        let error = Catalog::parse(&list.to_string()).unwrap_err().to_string();
+        assert!(error.contains("duplicate"), "{error}");
+    }
+
+    #[test]
     fn live_check_needs_an_open_license_and_no_gate() {
         let check = |json: &str| allows_download(json);
         assert_eq!(check(r#"{"gated":false,"cardData":{"license":"mit"}}"#), Some(true));

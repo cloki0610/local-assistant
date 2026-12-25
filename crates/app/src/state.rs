@@ -123,3 +123,39 @@ pub fn engine_error(e: EngineError) -> AppError {
     };
     AppError::new(code, message)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fetched_model_list_is_used_only_if_it_is_newer_and_valid() {
+        let dir = std::env::temp_dir().join(format!("catalog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bundled = Catalog::bundled().unwrap().version;
+        let version_with = |json: String| {
+            std::fs::write(dir.join(CATALOG_FILE), json).unwrap();
+            load_catalog(&dir).unwrap().version
+        };
+        let newer = format!(r#"{{ "version": {}, "models": [] }}"#, bundled + 1);
+        assert_eq!(version_with(newer), bundled + 1);
+        assert_eq!(version_with(r#"{ "version": 0, "models": [] }"#.into()), bundled);
+        assert_eq!(version_with("half a fi".into()), bundled);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(load_catalog(&dir).unwrap().version, bundled);
+    }
+
+    #[test]
+    fn engine_failures_get_their_own_codes() {
+        for (error, code) in [
+            (EngineError::FileNotFound, ErrorCode::Load),
+            (EngineError::InvalidModel, ErrorCode::Load),
+            (EngineError::OutOfMemory, ErrorCode::OutOfMemory),
+            (EngineError::ContextOverflow, ErrorCode::Context),
+            (EngineError::NotLoaded, ErrorCode::NoModel),
+            (EngineError::Internal("x".into()), ErrorCode::Internal),
+        ] {
+            assert_eq!(engine_error(error).code, code);
+        }
+    }
+}

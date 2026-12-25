@@ -1,6 +1,10 @@
-//! Calls to the Rust core, and events from it.
+//! Calls to the Rust core, and events from it and from the browser.
+//! Tests use `testing` in its place, so a function added here is needed there too.
+
+use std::time::Duration;
 
 use api::{AppError, ErrorCode};
+use leptos::prelude::{document, set_timeout, window_event_listener};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;
@@ -59,6 +63,15 @@ pub async fn on_back_button(handler: impl FnMut() + 'static) {
         leptos::logging::error!("can't use the back button: {e:?}");
     }
     handler.forget();
+}
+
+/// Tells the handler each time the app comes into view or leaves it.
+pub fn on_visible(handler: impl Fn(bool) + 'static) {
+    let _ = window_event_listener(leptos::ev::visibilitychange, move |_| handler(!document().hidden()));
+}
+
+pub fn later(after: Duration, then: impl FnOnce() + 'static) {
+    set_timeout(then, after);
 }
 
 /// Reads a text file that comes with the page.

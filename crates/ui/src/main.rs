@@ -6,6 +6,10 @@ mod download;
 mod drawer;
 mod export;
 mod icons;
+#[cfg(not(test))]
+mod ipc;
+#[cfg(test)]
+#[path = "testing.rs"]
 mod ipc;
 mod markdown;
 mod models;
