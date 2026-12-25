@@ -1,0 +1,42 @@
+Local Assistant | An assistant that lives on your phone | It runs on your phone. Nothing you type leaves it. | Get started | AI answers can be wrong. Check important ones.
+02:23:45 shot welcome
+OK welcome
+dark
+02:23:52 shot dark-live
+OK dark-live
+02:24:03 shot dark-restarted
+OK dark-restarted
+light
+02:24:10 shot light-live
+OK light-live
+Applications Memory Usage (in Kilobytes):
+Uptime: 79310 Realtime: 79310
+
+** MEMINFO in pid 3542 [dev.localassistant.mobile] **
+                   Pss  Private  Private     Swap      Rss     Heap     Heap     Heap
+                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free
+                ------   ------   ------   ------   ------   ------   ------   ------
+  Native Heap    26762    26716        0        0    30548    39672    33981     2277
+  Dalvik Heap     3193     3080        0        0    10876     8461     4231     4230
+ Dalvik Other     8039     2688        0        0    14040                           
+        Stack     2316     2316        0        0     2328                           
+       Ashmem      326      172        0        0     1080                           
+    Other dev       14        0       12        0      328                           
+     .so mmap     3579      432     1288        0    41260                           
+    .jar mmap     2477        0       64        0    48104                           
+    .apk mmap    79896     2504    59700        0   108884                           
+    .ttf mmap      212        0        0        0      832                           
+    .dex mmap       33        0        0        0     1056                           
+    .oat mmap       26        0        0        0     1832                           
+    .art mmap     9237     8900        0        0    32088                           
+   Other mmap     4542      292      456        0     9776                           
+      Unknown     6421     6416        0        0     7336                           
+        TOTAL   147073    53516    61520        0   310368    48133    38212     6507
+ 
+ App Summary
+                       Pss(KB)                        Rss(KB)
+                        ------                         ------
+           Java Heap:    11980                          42964
+         Native Heap:    26716                          30548
+                Code:    64032                         212708
+exit 0
