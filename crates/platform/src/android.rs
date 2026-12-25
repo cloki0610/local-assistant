@@ -117,7 +117,7 @@ pub fn start(job: &Job) -> std::result::Result<(), String> {
 
 pub fn status(job: &Job) -> Status {
     match rows(job).unwrap_or_default().last() {
-        Some(row) => row.status(job.file),
+        Some(row) => row.status(job),
         None => Status::Unknown,
     }
 }
@@ -176,13 +176,14 @@ struct Row {
 
 impl Row {
     /// The numbers are those of `DownloadManager`.
-    fn status(&self, file: &Path) -> Status {
+    fn status(&self, job: &Job) -> Status {
         match self.status {
-            // Pending also stands for waiting for Wi-Fi.
+            // Pending is either about to start, or waiting for Wi-Fi.
+            1 if !(job.wifi_only && metered()) => Status::Running(self.done),
             1 | 4 => Status::Waiting(self.done),
             2 => Status::Running(self.done),
             // The entry stays after the file has moved on, for its notification.
-            8 if file.is_file() => Status::Done,
+            8 if job.file.is_file() => Status::Done,
             8 => Status::Unknown,
             _ => Status::Failed(match self.reason {
                 400..=599 => Failure::Http(self.reason as u16),

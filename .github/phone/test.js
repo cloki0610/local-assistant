@@ -44,9 +44,15 @@ const step = async (name, f) => { try { await f(); await shot(name); console.log
   });
   await step('back-button', async () => { await tap('Open conversations'); await tap('Settings', { exact: true }); await tap('About and licenses'); await tap('All software licenses'); console.log((await text()).slice(0, 200)); sh('input keyevent BACK'); await wait(1000); await shot('back1'); sh('input keyevent BACK'); await wait(1000); await shot('back2'); sh('input keyevent BACK'); await wait(1000); console.log(await text()); });
   await step('copy-report', async () => { await tap('Copy reply'); await tap('More for this reply'); await shot('reply-sheet'); await tap('Report', { wait: 3000 }); });
+  const seen = async name => { await wait(1500); await shot(name); console.log(name, await page.evaluate(() => document.visibilityState + ' dialogs ' + document.querySelectorAll('dialog').length)); console.log(sh('dumpsys activity activities | grep -E "ResumedActivity|topResumed"')); };
+  sh('input keyevent BACK'); await seen('from-mail');
+  sh('input tap 90 230'); await seen('menu-tapped');
+  sh('input keyevent BACK'); await seen('menu-back');
+  sh('input keyevent HOME'); await wait(1500); await step('reopen-home', async () => { await open(); });
+  sh('input tap 90 230'); await seen('menu-tapped-2');
   sh('input keyevent BACK'); await wait(1000);
-  await step('keyboard', async () => { await open(); await page.getByLabel('Message', { exact: true }).tap(); await wait(2500); });
-  await step('dark', async () => { sh('input keyevent BACK'); sh('cmd uimode night yes'); await wait(2000); });
+  await step('keyboard', async () => { const b = await page.getByLabel('Message', { exact: true }).boundingBox(); const d = await page.evaluate(() => devicePixelRatio); console.log(JSON.stringify(b), d); sh(`input tap ${Math.round((b.x + 60) * d)} ${Math.round((b.y + b.height / 2) * d)}`); await wait(3000); console.log(await page.evaluate(() => innerHeight + ' ' + visualViewport.height)); });
+  await step('dark', async () => { sh('input keyevent BACK'); sh('cmd uimode night yes'); await wait(3000); });
   console.log(sh(`dumpsys meminfo ${pkg} | head -30`));
   process.exit(0);
 })().catch(e => { console.log('CRASH', e); process.exit(1); });

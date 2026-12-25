@@ -28,7 +28,9 @@ pub fn DownloadScreen() -> impl IntoView {
     };
     let speed = move || {
         download.with(|d| {
-            d.as_ref().filter(|d| d.bytes_per_sec > 0.0).map(|d| format!("{:.1} MB/s", d.bytes_per_sec / 1e6))
+            d.as_ref()
+                .filter(|d| d.bytes_per_sec >= 50_000.0)
+                .map(|d| format!("{:.1} MB/s", d.bytes_per_sec / 1e6))
         })
     };
     let note = move || match state() {
@@ -132,7 +134,8 @@ fn megabytes(bytes: u64) -> String {
 }
 
 fn time_left(d: &Download) -> String {
-    if d.bytes_per_sec <= 0.0 {
+    // It says nothing yet about how long it will take.
+    if d.bytes_per_sec < 50_000.0 {
         return String::new();
     }
     let minutes = (d.bytes_total - d.bytes_done) as f64 / d.bytes_per_sec / 60.0;
