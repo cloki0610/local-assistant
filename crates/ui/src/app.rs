@@ -2,7 +2,9 @@ use api::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::time::Duration;
+use wasm_bindgen::prelude::*;
 
 use crate::agents::{AgentEditor, Agents, NeedsModel};
 use crate::chat::Chat;
@@ -815,11 +817,41 @@ impl Model {
     }
 }
 
+/// Phones lay the keyboard over the page. This tells the style sheet how much
+/// of the page it covers, so that what is being typed stays in view.
+fn follow_keyboard() {
+    let Some(visible) = window().visual_viewport() else { return };
+    let target = visible.clone();
+    let before = Cell::new(0.0);
+    let update = Closure::<dyn Fn()>::new(move || {
+        // Zooming in also makes the visible part smaller.
+        if (visible.scale() - 1.0).abs() > 0.01 {
+            return;
+        }
+        let page = window().inner_height().ok().and_then(|h| h.as_f64()).unwrap_or_default();
+        let covered = (page - visible.height()).max(0.0).round();
+        if let Some(root) = document().document_element() {
+            let style = root.unchecked_ref::<web_sys::HtmlElement>().style();
+            let _ = style.set_property("--keyboard", &format!("{covered}px"));
+        }
+        // Keeps the last lines of the chat above the keyboard.
+        if let Ok(Some(chat)) = document().query_selector(".messages") {
+            chat.set_scroll_top(chat.scroll_top() + (covered - before.get()) as i32);
+        }
+        before.set(covered);
+        // The system may have moved the page up before it got smaller.
+        window().scroll_to_with_x_and_y(0.0, 0.0);
+    });
+    let _ = target.add_event_listener_with_callback("resize", update.as_ref().unchecked_ref());
+    update.forget();
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     let model = Model::new();
     provide_context(model);
     model.follow_theme();
+    follow_keyboard();
     spawn_local(model.start());
     let screen = move || match model.screen.get() {
         Screen::Starting => ().into_any(),

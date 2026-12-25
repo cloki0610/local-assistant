@@ -38,6 +38,10 @@ jobs:
   run:
     runs-on: ubuntu-24.04
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ['34', '37.0']
     permissions:
       contents: write
     steps:
@@ -53,7 +57,7 @@ jobs:
         working-directory: .github/phone
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_7
@@ -63,6 +67,6 @@ jobs:
       - name: Keep the results
         if: always()
         run: |
-          cd out && git init -q -b phone-results && git add -A
+          cd out && git init -q -b phone-${{ matrix.api }} && git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm results
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" phone-results
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" phone-${{ matrix.api }}

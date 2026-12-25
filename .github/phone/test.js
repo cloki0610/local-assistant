@@ -33,7 +33,7 @@ const step = async (name, f) => { try { await f(); await shot(name); console.log
   await step('notification-ready', async () => { sh('cmd statusbar expand-notifications'); await wait(1500); });
   sh('cmd statusbar collapse');
   await step('reopened', async () => { await open(); await wait(15000); console.log(await text()); console.log(files()); });
-  await step('chat', async () => { await page.getByLabel('Message', { exact: true }).fill('What is the capital of France?'); await tap('Send', { wait: 25000 }); console.log(await text()); });
+  await step('chat', async () => { await page.getByLabel('Message', { exact: true }).fill('What is the capital of France?'); await tap('Send'); await page.getByLabel('Copy reply').first().waitFor({ timeout: 150000 }); console.log(await text()); });
   await step('export-sheet', async () => { await tap('Export this chat'); });
   await step('save-dialog', async () => { await tap('PDF', { wait: 4000 }); });
   await step('saved', async () => {
@@ -51,8 +51,13 @@ const step = async (name, f) => { try { await f(); await shot(name); console.log
   sh('input keyevent HOME'); await wait(1500); await step('reopen-home', async () => { await open(); });
   sh('input tap 90 230'); await seen('menu-tapped-2');
   sh('input keyevent BACK'); await wait(1000);
-  await step('keyboard', async () => { const b = await page.getByLabel('Message', { exact: true }).boundingBox(); const d = await page.evaluate(() => devicePixelRatio); console.log(JSON.stringify(b), d); sh(`input tap ${Math.round((b.x + 60) * d)} ${Math.round((b.y + b.height / 2) * d)}`); await wait(3000); console.log(await page.evaluate(() => innerHeight + ' ' + visualViewport.height)); });
+  await step('keyboard', async () => { const b = await page.getByLabel('Message', { exact: true }).boundingBox(); const d = await page.evaluate(() => devicePixelRatio); console.log(JSON.stringify(b), d); sh(`input tap ${Math.round((b.x + 60) * d)} ${Math.round((b.y + b.height / 2) * d)}`); await wait(3000); console.log(await page.evaluate(() => navigator.userAgent + ' ' + innerHeight + ' ' + visualViewport.height + ' top ' + visualViewport.offsetTop + ' ' + scrollY + ' ' + getComputedStyle(document.documentElement).getPropertyValue('--keyboard'))); });
+  sh('input keyevent BACK'); await wait(1000);
+  await step('dialog-keyboard', async () => { await tap('Open conversations'); await page.locator('.drawer input').first().click(); await wait(2500); });
+  sh('input keyevent BACK'); await wait(1000); sh('input keyevent BACK'); await wait(1000);
   await step('dark', async () => { sh('input keyevent BACK'); sh('cmd uimode night yes'); await wait(3000); });
+  await step('dark-restarted', async () => { sh(`am force-stop ${pkg}`); await open(); await wait(5000); });
+  await step('light-again', async () => { sh('cmd uimode night no'); await wait(3000); });
   console.log(sh(`dumpsys meminfo ${pkg} | head -30`));
   process.exit(0);
 })().catch(e => { console.log('CRASH', e); process.exit(1); });
