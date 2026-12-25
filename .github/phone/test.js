@@ -21,19 +21,19 @@ const step = async (name, f) => { try { await f(); await shot(name); console.log
   await open();
   await step('welcome', async () => console.log(await text()));
   await step('picker', async () => { await tap('Get started'); });
-  await step('waiting-or-going', async () => { await tap('Download, SmolLM2 360M', { wait: 6000 }); console.log(await text()); console.log(dm(), files()); });
+  await step('waiting-or-going', async () => { await tap('Download, SmolLM2 360M', { wait: 6000 }); console.log(await text()); console.log(files()); });
   await step('notifications', async () => { sh('cmd statusbar expand-notifications'); await wait(1500); });
   sh('cmd statusbar collapse'); await wait(800);
   await step('paused', async () => { await tap('Pause', { wait: 4000 }); console.log(await text()); console.log(files()); });
   await step('resumed', async () => { await tap('Resume', { wait: 3000 }); console.log(await text()); console.log(files()); });
-  await step('cancelled', async () => { await tap('Cancel', { wait: 3500 }); console.log(await text()); console.log(files(), dm()); });
+  await step('cancelled', async () => { await tap('Cancel', { wait: 3500 }); console.log(await text()); console.log(files()); });
   await step('started-again', async () => { await tap('Download, SmolLM2 360M', { wait: 3000 }); console.log(await text()); });
   await step('killed', async () => { sh('input keyevent HOME'); await wait(1000); sh(`am kill ${pkg}`); await wait(1000); console.log('pid', sh(`pidof ${pkg}`)); });
   for (let i = 0; i < 40; i++) { const f = files(); if (i % 5 == 0) console.log(f); await wait(3000); if (/system/.test(f) && / 270590880 |2[0-9]{8}/.test(f) && i > 8) break; }
   await step('notification-ready', async () => { sh('cmd statusbar expand-notifications'); await wait(1500); });
   sh('cmd statusbar collapse');
   await step('reopened', async () => { await open(); await wait(15000); console.log(await text()); console.log(files()); });
-  await step('chat', async () => { await page.getByLabel('Message', { exact: true }).fill('What is the capital of France?'); await tap('Send'); await page.getByLabel('Copy reply').first().waitFor({ timeout: 150000 }); console.log(await text()); });
+  await step('chat', async () => { await page.getByLabel('Message', { exact: true }).fill('What is the capital of France?'); await tap('Send'); await page.getByLabel('Copy reply').first().waitFor({ timeout: 300000 }); console.log(await text()); });
   await step('export-sheet', async () => { await tap('Export this chat'); });
   await step('save-dialog', async () => { await tap('PDF', { wait: 4000 }); });
   await step('saved', async () => {
@@ -43,6 +43,8 @@ const step = async (name, f) => { try { await f(); await shot(name); console.log
     console.log(sh('find /sdcard/Download /sdcard/Documents -type f | xargs ls -la'));
   });
   await step('back-button', async () => { await tap('Open conversations'); await tap('Settings', { exact: true }); await tap('About and licenses'); await tap('All software licenses'); console.log((await text()).slice(0, 200)); sh('input keyevent BACK'); await wait(1000); await shot('back1'); sh('input keyevent BACK'); await wait(1000); await shot('back2'); sh('input keyevent BACK'); await wait(1000); console.log(await text()); });
+  await step('back-at-root', async () => { sh('input keyevent BACK'); await wait(2000); console.log('pid', sh(`pidof ${pkg}`)); await shot('home'); sh(`am start -W -n ${pkg}/.MainActivity`); await wait(2000); console.log(await text()); });
+  await step('back-from-drawer', async () => { await tap('Open conversations'); sh('input keyevent BACK'); await wait(1000); console.log('drawer', await page.locator('.drawer').count()); });
   await step('copy-report', async () => { await tap('Copy reply'); await tap('More for this reply'); await shot('reply-sheet'); await tap('Report', { wait: 3000 }); });
   const seen = async name => { await wait(1500); await shot(name); console.log(name, await page.evaluate(() => document.visibilityState + ' dialogs ' + document.querySelectorAll('dialog').length)); console.log(sh('dumpsys activity activities | grep -E "ResumedActivity|topResumed"')); };
   sh('input keyevent BACK'); await seen('from-mail');

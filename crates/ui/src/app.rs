@@ -169,41 +169,18 @@ impl Model {
         self.screen.set(if ready { Screen::Chat } else { Screen::Welcome });
     }
 
-    /// Whether the phone's back button has something to do inside the app.
-    fn can_go_back(self) -> bool {
-        self.drawer.get()
-            || self.dialogs.with(|d| !d.is_empty())
-            || !matches!(self.screen.get(), Screen::Starting | Screen::Welcome | Screen::Chat)
-    }
-
-    /// The phone's back button moves back in the page's history. One entry in
-    /// it stands for "there is something to go back from".
-    fn follow_back_button(self) {
-        let entry = StoredValue::new(false);
-        let add = move || {
-            let history = window().history();
-            if history.is_ok_and(|h| h.push_state_with_url(&wasm_bindgen::JsValue::NULL, "", None).is_ok()) {
-                entry.set_value(true);
-            }
-        };
-        Effect::new(move |_| {
-            if self.can_go_back() && !entry.get_value() {
-                add();
-            }
-        });
-        let _ = window_event_listener(leptos::ev::popstate, move |_| {
-            entry.set_value(false);
-            if let Some(close) = self.dialogs.with_untracked(|d| d.last().copied()) {
-                close.run(());
-            } else if self.drawer.get_untracked() {
-                self.drawer.set(false);
-            } else if untrack(move || self.can_go_back()) {
-                self.back();
-            }
-            if untrack(move || self.can_go_back()) {
-                add();
-            }
-        });
+    /// Android's back button closes what is on top. With nothing left to
+    /// close, the app moves to the background, where a reply can go on.
+    fn on_back_button(self) {
+        if let Some(close) = self.dialogs.with_untracked(|d| d.last().copied()) {
+            close.run(());
+        } else if self.drawer.get_untracked() {
+            self.drawer.set(false);
+        } else if matches!(self.screen.get_untracked(), Screen::Starting | Screen::Welcome | Screen::Chat) {
+            self.run("app_hide", json!({}));
+        } else {
+            self.back();
+        }
     }
 
     pub fn say(self, text: impl Into<String>) {
@@ -282,7 +259,7 @@ impl Model {
         {
             self.show_download(id);
         }
-        self.follow_back_button();
+        ipc::on_back_button(move || self.on_back_button()).await;
         let _ = window_event_listener(leptos::ev::visibilitychange, move |_| {
             let visible = !document().hidden();
             spawn_local(async move {

@@ -340,6 +340,12 @@ pub fn app_visible(app: AppHandle, visible: bool) {
     models::visible(&app, visible);
 }
 
+/// Goes to the home screen and keeps the app running.
+#[tauri::command(async)]
+pub fn app_hide() {
+    platform::go_home();
+}
+
 #[tauri::command]
 pub fn chat_stop(state: State<AppState>) {
     if let Some(cancel) = &*lock(&state.generating) {

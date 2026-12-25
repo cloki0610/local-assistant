@@ -19,6 +19,12 @@ pub fn files_folder() -> Option<PathBuf> {
     None
 }
 
+/// Shows the phone's home screen, as its home button does. Only on Android.
+pub fn go_home() {
+    #[cfg(target_os = "android")]
+    android::go_home();
+}
+
 /// Whether the connection in use may cost money, as mobile data does.
 pub fn metered() -> bool {
     #[cfg(target_os = "android")]

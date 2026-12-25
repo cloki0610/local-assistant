@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ['34', '37.0']
+        api: ['34', '36', '37.0']
     permissions:
       contents: write
     steps:
@@ -62,6 +62,8 @@ jobs:
           arch: x86_64
           profile: pixel_7
           ram-size: 6144M
+          cores: 4
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ matrix.api == '37.0' && '-feature -GLDMA,-GLDMA2' || '' }}
           disk-size: 8G
           script: sh .github/phone/run.sh
       - name: Keep the results

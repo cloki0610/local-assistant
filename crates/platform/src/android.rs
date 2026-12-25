@@ -59,6 +59,22 @@ fn text(env: &mut JNIEnv, string: JObject) -> Result<String> {
     Ok(copy)
 }
 
+pub fn go_home() {
+    const NEW_TASK: i32 = 0x1000_0000;
+    const SELF: &str = "Landroid/content/Intent;";
+    let _ = with_java(|env, context| {
+        let main = env.new_string("android.intent.action.MAIN")?;
+        let home = env.new_string("android.intent.category.HOME")?;
+        let intent =
+            env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[JValue::Object(&main)])?;
+        let category = [JValue::Object(&home)];
+        env.call_method(&intent, "addCategory", format!("(Ljava/lang/String;){SELF}"), &category)?;
+        env.call_method(&intent, "addFlags", format!("(I){SELF}"), &[JValue::Int(NEW_TASK)])?;
+        env.call_method(context, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
+        Ok(())
+    });
+}
+
 /// Whether the connection in use may cost money, as mobile data does.
 pub fn metered() -> bool {
     with_java(|env, context| {
