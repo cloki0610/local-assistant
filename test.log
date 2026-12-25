@@ -1,0 +1,148 @@
+Local Assistant | An assistant that lives on your phone | It runs on your phone. Nothing you type leaves it. | Get started | AI answers can be wrong. Check important ones.
+01:50:43 shot welcome
+OK welcome
+01:50:46 shot picker
+OK picker
+Getting your model | SmolLM2 360M | 1% | 4 MB of 270 MB | 0.9 MB/s | About 5 minutes left | Download | Check the file is intact | Load it and open your chat | You can lock your phone or leave the app. You’ll get a notification when it’s downloaded. | Pause | Cancel | Browse the app
+total 264272
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:50 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:50 ..
+-rw-rw---- 1 u0_a86  ext_data_rw 270590560 2026-12-25 01:50 smollm2-360m-q4km.system
+01:50:52 shot waiting-or-going
+OK waiting-or-going
+01:50:55 shot notifications
+OK notifications
+Getting your model | SmolLM2 360M | 4% | 13 MB of 270 MB | Paused. It will carry on from here. | Download | Check the file is intact | Load it and open your chat | Nothing is lost while it’s paused. | Resume | Cancel | Browse the app
+total 13092
+drwxrws--- 2 u0_a192 ext_data_rw     4096 2026-12-25 01:50 .
+drwxrws--- 3 u0_a192 ext_data_rw     4096 2026-12-25 01:50 ..
+-rw-rw---- 1 u0_a86  ext_data_rw 13381875 2026-12-25 01:50 smollm2-360m-q4km.gguf.part
+01:51:01 shot paused
+OK paused
+Getting your model | SmolLM2 360M | 10% | 29 MB of 270 MB | 9.1 MB/s | Less than a minute left | Download | Check the file is intact | Load it and open your chat | Keep the app open while it downloads. If it’s interrupted, nothing is lost. | Pause | Cancel | Browse the app
+total 31572
+drwxrws--- 2 u0_a192 ext_data_rw     4096 2026-12-25 01:50 .
+drwxrws--- 3 u0_a192 ext_data_rw     4096 2026-12-25 01:50 ..
+-rw-rw---- 1 u0_a86  ext_data_rw 32307045 2026-12-25 01:51 smollm2-360m-q4km.gguf.part
+01:51:05 shot resumed
+OK resumed
+Choose a model | Your phone has 6 GB of memory. The bar shows how much of it each model fills. Up to the first mark is best, past the second is too much. | Download on Wi-Fi only | SmolLM2 360M | Recommended | Fastest, for basic chat | 0.3 GB · needs 3 GB RAM | Apache 2.0 license | Download | Qwen3 0.6B | Recommended | Quick replies in many languages | 0.4 GB · needs 3 GB RAM | Apache 2.0 license | Download | SmolLM2 1.7B | Recommended | Everyday chat in English | 1.1 GB · needs 4 GB RAM | Apache 2.0 license | Download | Qwen3 1.7B | Recommended | Everyday chat in many languages | 1.1 GB · needs 4 GB RAM | Apache 2.0 license | Download | SmolLM3 3B | OK | Better answers, more detail | 1.9 GB · needs 6 GB RAM | Apache 2.0 license | Download | Phi-4 Mini | 2.5 GB · needs 8 GB RAM · MIT | Too large | Qwen3 4B | 2.5 GB · needs 8 GB RAM · Apache 2.0 | Too large
+total 16
+drwxrws--- 2 u0_a192 ext_data_rw 4096 2026-12-25 01:51 .
+drwxrws--- 3 u0_a192 ext_data_rw 4096 2026-12-25 01:50 ..
+01:51:09 shot cancelled
+OK cancelled
+Getting your model | SmolLM2 360M | 0% | 0 MB of 270 MB | Download | Check the file is intact | Load it and open your chat | You can lock your phone or leave the app. You’ll get a notification when it’s downloaded. | Pause | Cancel | Browse the app
+01:51:13 shot started-again
+OK started-again
+pid 3600
+01:51:18 shot killed
+OK killed
+total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:51 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:50 ..
+-rw-rw---- 1 u0_a86  ext_data_rw 270590560 2026-12-25 01:51 smollm2-360m-q4km.system
+total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:51 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:50 ..
+-rw-rw---- 1 u0_a86  ext_data_rw 270590560 2026-12-25 01:51 smollm2-360m-q4km.system
+01:51:51 shot notification-ready
+OK notification-ready
+SmolLM2 360M | On this phone | What do you need? | Ask anything below. It works in airplane mode too. | Or start with a skill | Writing helper | Drafts and tidies up text | Calculator helper | Sums and unit conversion | Notes | Saves and finds your notes | AI answers can be wrong. Check important ones.
+total 264272
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:51 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:50 ..
+-rwxrws--- 1 u0_a192 ext_data_rw 270590560 2026-12-25 01:51 smollm2-360m-q4km.gguf
+01:52:11 shot reopened
+OK reopened
+FAIL chat locator.waitFor: Timeout 300000ms exceeded.
+SmolLM2 360M | Writing a reply | What is the capital of France? | The capital of France is Paris. Paris is a city known for its historical landmarks | Stop | AI answers can be wrong. Check important ones.
+01:57:15 shot FAIL-chat
+FAIL export-sheet locator.click: Timeout 20000ms exceeded.
+SmolLM2 360M | Writing a reply | What is the capital of France? | The capital of France is Paris. Paris is a city known for its historical landmarks, | Stop | AI answers can be wrong. Check important ones.
+01:57:36 shot FAIL-export-sheet
+FAIL save-dialog locator.click: Timeout 20000ms exceeded.
+SmolLM2 360M | Writing a reply | What is the capital of France? | The capital of France is Paris. Paris is a city known for its historical landmarks, cultural attractions | Stop | AI answers can be wrong. Check important ones.
+01:57:57 shot FAIL-save-dialog
+save button null
+FAIL saved Cannot read properties of null (reading '1')
+SmolLM2 360M | Writing a reply | What is the capital of France? | The capital of France is Paris. Paris is a city known for its historical landmarks, cultural attractions | Stop | AI answers can be wrong. Check important ones.
+01:58:07 shot FAIL-saved
+Software licenses | llama.cpp and ggml | MIT License | Copyright (c) 2023-2026 The ggml authors | Permission is hereby granted, free of charge, to any person obtaining a copy | of this software and as
+01:58:15 shot back1
+01:58:17 shot back2
+SmolLM2 360M | Writing a reply | What is the capital of France? | The capital of France is Paris. Paris is a city known for its historical landmarks, cultural attractions, and rich history, making it a popular tourist destination. It is often referred to as the " | Stop | AI answers can be wrong. Check important ones.
+01:58:19 shot back-button
+OK back-button
+pid 3600
+01:58:22 shot home
+SmolLM2 360M | Writing a reply | What is the capital of France? | The capital of France is Paris. Paris is a city known for its historical landmarks, cultural attractions, and rich history, making it a popular tourist destination. It is often referred to as the "City | Stop | AI answers can be wrong. Check important ones.
+01:58:27 shot back-at-root
+OK back-at-root
+drawer 0
+01:58:31 shot back-from-drawer
+OK back-from-drawer
+FAIL copy-report locator.click: Timeout 20000ms exceeded.
+SmolLM2 360M | Writing a reply | What is the capital of France? | The capital of France is Paris. Paris is a city known for its historical landmarks, cultural attractions, and rich history, making it a popular tourist destination. It is often referred to as the "City of | Stop | AI answers can be wrong. Check important ones.
+01:58:52 shot FAIL-copy-report
+01:58:55 shot from-mail
+from-mail visible dialogs 0
+topResumedActivity=ActivityRecord{f34732b u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}
+  ResumedActivity: ActivityRecord{f34732b u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}
+01:58:58 shot menu-tapped
+menu-tapped visible dialogs 0
+topResumedActivity=ActivityRecord{f34732b u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}
+  ResumedActivity: ActivityRecord{f34732b u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}
+01:59:01 shot menu-back
+menu-back visible dialogs 0
+topResumedActivity=ActivityRecord{f34732b u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}
+  ResumedActivity: ActivityRecord{f34732b u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}
+01:59:08 shot reopen-home
+OK reopen-home
+01:59:11 shot menu-tapped-2
+menu-tapped-2 visible dialogs 0
+topResumedActivity=ActivityRecord{f01dbc u0 dev.localassistant.mobile/.MainActivity t8}
+  ResumedActivity: ActivityRecord{f01dbc u0 dev.localassistant.mobile/.MainActivity t8}
+{"x":32,"y":823.8511962890625,"width":261.077392578125,"height":48} 2.625
+Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64 Build/UE1A.230829.050; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/113.0.5672.136 Mobile Safari/537.36 915 915.047607421875 top 0 0 0px
+01:59:18 shot keyboard
+OK keyboard
+01:59:27 shot dialog-keyboard
+OK dialog-keyboard
+01:59:34 shot dark
+OK dark
+01:59:45 shot dark-restarted
+OK dark-restarted
+01:59:48 shot light-again
+OK light-again
+Applications Memory Usage (in Kilobytes):
+Uptime: 602951 Realtime: 602951
+
+** MEMINFO in pid 10590 [dev.localassistant.mobile] **
+                   Pss  Private  Private     Swap      Rss     Heap     Heap     Heap
+                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free
+                ------   ------   ------   ------   ------   ------   ------   ------
+  Native Heap   123332   123300        0        0   126712   292696   286542     1673
+  Dalvik Heap     2942     2840        0        0    10852     8804     4402     4402
+ Dalvik Other     2953     2908        0        0     3624                           
+        Stack     2588     2588        0        0     2596                           
+       Ashmem      287      236        0        0      892                           
+    Other dev       18        0       16        0      336                           
+     .so mmap     1857      276       64        0    39540                           
+    .jar mmap     1894        0        0        0    37768                           
+    .apk mmap    71647     2448    52788        0   107152                           
+    .ttf mmap       76        0        0        0      416                           
+    .dex mmap       36        4        0        0      968                           
+    .oat mmap       30        0        0        0     1860                           
+    .art mmap     6107     5824        0        0    27068                           
+   Other mmap   263949      224   262724        0   266468                           
+      Unknown     6787     6784        0        0     7352                           
+        TOTAL   484503   147432   315592        0   633604   301500   290944     6075
+ 
+ App Summary
+                       Pss(KB)                        Rss(KB)
+                        ------                         ------
+           Java Heap:     8664                          37920
+         Native Heap:   123300                         126712
+                Code:    55584                         187804
+exit 0
