@@ -1,0 +1,171 @@
+Local Assistant | An assistant that lives on your phone | It runs on your phone. Nothing you type leaves it. | Get started | AI answers can be wrong. Check important ones.
+01:21:55 shot welcome
+OK welcome
+01:21:56 shot picker
+OK picker
+Getting your model | SmolLM2 360M | 0% | 0 MB of 270 MB | Download | Check the file is intact | Load it and open your chat | You can lock your phone or leave the app. You’ll get a notification when it’s downloaded. | Pause | Cancel | Browse the app
+SERVICE com.android.providers.downloads/.DownloadJobService db843d3 pid=2116 user=0
+  Client:
+    nothing to dump
+Error while accessing provider:downloads
+java.lang.SecurityException: Permission Denial: reading com.android.providers.downloads.DownloadProvider uri content://downloads/all_downloads from pid=4673, uid=2000 requires android.permission.ACCESS_ALL_DOWNLOADS, or grantUriPermission()
+	at android.os.Parcel.createExceptionOrNull(Parcel.java:3057)
+	at android.os.Parcel.createException(Parcel.java:3041)
+	at android.os.Parcel.readException(Parcel.java:3024) total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:21 ..
+-rw-rw---- 1 u0_a86  ext_data_rw 270590560 2026-12-25 01:22 smollm2-360m-q4km.system
+01:22:05 shot waiting-or-going
+OK waiting-or-going
+01:22:07 shot notifications
+OK notifications
+Getting your model | SmolLM2 360M | 8% | 22 MB of 270 MB | Paused. It will carry on from here. | Download | Check the file is intact | Load it and open your chat | Nothing is lost while it’s paused. | Resume | Cancel | Browse the app
+total 22160
+drwxrws--- 2 u0_a192 ext_data_rw     4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw     4096 2026-12-25 01:21 ..
+-rw-rw---- 1 u0_a86  ext_data_rw 22665763 2026-12-25 01:22 smollm2-360m-q4km.gguf.part
+01:22:12 shot paused
+OK paused
+Getting your model | SmolLM2 360M | 22% | 61 MB of 270 MB | 15.5 MB/s | Less than a minute left | Download | Check the file is intact | Load it and open your chat | Keep the app open while it downloads. If it’s interrupted, nothing is lost. | Pause | Cancel | Browse the app
+total 63376
+drwxrws--- 2 u0_a192 ext_data_rw     4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw     4096 2026-12-25 01:21 ..
+-rw-rw---- 1 u0_a86  ext_data_rw 64871376 2026-12-25 01:22 smollm2-360m-q4km.gguf.part
+01:22:16 shot resumed
+OK resumed
+Choose a model | Your phone has 6 GB of memory. The bar shows how much of it each model fills. Up to the first mark is best, past the second is too much. | Download on Wi-Fi only | SmolLM2 360M | Recommended | Fastest, for basic chat | 0.3 GB · needs 3 GB RAM | Apache 2.0 license | Download | Qwen3 0.6B | Recommended | Quick replies in many languages | 0.4 GB · needs 3 GB RAM | Apache 2.0 license | Download | SmolLM2 1.7B | Recommended | Everyday chat in English | 1.1 GB · needs 4 GB RAM | Apache 2.0 license | Download | Qwen3 1.7B | Recommended | Everyday chat in many languages | 1.1 GB · needs 4 GB RAM | Apache 2.0 license | Download | SmolLM3 3B | OK | Better answers, more detail | 1.9 GB · needs 6 GB RAM | Apache 2.0 license | Download | Phi-4 Mini | 2.5 GB · needs 8 GB RAM · MIT | Too large | Qwen3 4B | 2.5 GB · needs 8 GB RAM · Apache 2.0 | Too large
+total 16
+drwxrws--- 2 u0_a192 ext_data_rw 4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw 4096 2026-12-25 01:21 .. No services match: com.android.providers.downloads
+Use -h for help.
+Error while accessing provider:downloads
+java.lang.SecurityException: Permission Denial: reading com.android.providers.downloads.DownloadProvider uri content://downloads/all_downloads from pid=5228, uid=2000 requires android.permission.ACCESS_ALL_DOWNLOADS, or grantUriPermission()
+	at android.os.Parcel.createExceptionOrNull(Parcel.java:3057)
+	at android.os.Parcel.createException(Parcel.java:3041)
+	at android.os.Parcel.readException(Parcel.java:3024)
+01:22:21 shot cancelled
+OK cancelled
+Getting your model | SmolLM2 360M | 0% | 0 MB of 270 MB | Download | Check the file is intact | Load it and open your chat | You can lock your phone or leave the app. You’ll get a notification when it’s downloaded. | Pause | Cancel | Browse the app
+01:22:24 shot started-again
+OK started-again
+pid 3017
+01:22:29 shot killed
+OK killed
+total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:21 ..
+-rw-rw---- 1 u0_a86  ext_data_rw 270590560 2026-12-25 01:22 smollm2-360m-q4km.system
+total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:21 ..
+-rwxrws--- 1 u0_a192 ext_data_rw 270590560 2026-12-25 01:22 smollm2-360m-q4km.gguf
+total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:21 ..
+-rwxrws--- 1 u0_a192 ext_data_rw 270590560 2026-12-25 01:22 smollm2-360m-q4km.gguf
+total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:21 ..
+-rwxrws--- 1 u0_a192 ext_data_rw 270590560 2026-12-25 01:22 smollm2-360m-q4km.gguf
+total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:21 ..
+-rwxrws--- 1 u0_a192 ext_data_rw 270590560 2026-12-25 01:22 smollm2-360m-q4km.gguf
+total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:21 ..
+-rwxrws--- 1 u0_a192 ext_data_rw 270590560 2026-12-25 01:22 smollm2-360m-q4km.gguf
+total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:21 ..
+-rwxrws--- 1 u0_a192 ext_data_rw 270590560 2026-12-25 01:22 smollm2-360m-q4km.gguf
+total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:21 ..
+-rwxrws--- 1 u0_a192 ext_data_rw 270590560 2026-12-25 01:22 smollm2-360m-q4km.gguf
+01:24:32 shot notification-ready
+OK notification-ready
+SmolLM2 360M | On this phone | What do you need? | Ask anything below. It works in airplane mode too. | Or start with a skill | Writing helper | Drafts and tidies up text | Calculator helper | Sums and unit conversion | Notes | Saves and finds your notes | AI answers can be wrong. Check important ones.
+total 264276
+drwxrws--- 2 u0_a192 ext_data_rw      4096 2026-12-25 01:22 .
+drwxrws--- 3 u0_a192 ext_data_rw      4096 2026-12-25 01:21 ..
+-rwxrws--- 1 u0_a192 ext_data_rw 270590560 2026-12-25 01:22 smollm2-360m-q4km.gguf
+01:24:52 shot reopened
+OK reopened
+SmolLM2 360M | Writing a reply | What is the capital of France? | The capital of France is | Stop | AI answers can be wrong. Check important ones.
+01:25:19 shot chat
+OK chat
+FAIL export-sheet locator.click: Timeout 20000ms exceeded.
+SmolLM2 360M | Writing a reply | What is the capital of France? | The capital of France is Paris. Paris is the largest city in France | Stop | AI answers can be wrong. Check important ones.
+01:25:40 shot FAIL-export-sheet
+FAIL save-dialog locator.click: Timeout 20000ms exceeded.
+SmolLM2 360M | Writing a reply | What is the capital of France? | The capital of France is Paris. Paris is the largest city in France, known for its historical landmarks, museums, | Stop | AI answers can be wrong. Check important ones.
+01:26:00 shot FAIL-save-dialog
+save button null
+FAIL saved Cannot read properties of null (reading '1')
+SmolLM2 360M | Writing a reply | What is the capital of France? | The capital of France is Paris. Paris is the largest city in France, known for its historical landmarks, museums, and romantic | Stop | AI answers can be wrong. Check important ones.
+01:26:04 shot FAIL-saved
+Software licenses | llama.cpp and ggml | MIT License | Copyright (c) 2023-2026 The ggml authors | Permission is hereby granted, free of charge, to any person obtaining a copy | of this software and as
+01:26:10 shot back1
+01:26:12 shot back2
+SmolLM2 360M | On this phone | What is the capital of France? | The capital of France is Paris. Paris is the largest city in France, known for its historical landmarks, museums, and romantic atmosphere. | AI answers can be wrong. Check important ones.
+01:26:13 shot back-button
+OK back-button
+01:26:16 shot reply-sheet
+01:26:20 shot copy-report
+OK copy-report
+01:26:22 shot from-mail
+from-mail visible dialogs 0
+topResumedActivity=ActivityRecord{c7d7d99 u0 dev.localassistant.mobile/.MainActivity t8}
+  ResumedActivity: ActivityRecord{c7d7d99 u0 dev.localassistant.mobile/.MainActivity t8}
+01:26:24 shot menu-tapped
+menu-tapped visible dialogs 0
+topResumedActivity=ActivityRecord{c7d7d99 u0 dev.localassistant.mobile/.MainActivity t8}
+  ResumedActivity: ActivityRecord{c7d7d99 u0 dev.localassistant.mobile/.MainActivity t8}
+01:26:26 shot menu-back
+menu-back visible dialogs 0
+topResumedActivity=ActivityRecord{c7d7d99 u0 dev.localassistant.mobile/.MainActivity t8}
+  ResumedActivity: ActivityRecord{c7d7d99 u0 dev.localassistant.mobile/.MainActivity t8}
+01:26:32 shot reopen-home
+OK reopen-home
+01:26:34 shot menu-tapped-2
+menu-tapped-2 visible dialogs 0
+topResumedActivity=ActivityRecord{c7d7d99 u0 dev.localassistant.mobile/.MainActivity t8}
+  ResumedActivity: ActivityRecord{c7d7d99 u0 dev.localassistant.mobile/.MainActivity t8}
+{"x":32,"y":823.8511962890625,"width":309.19049072265625,"height":48} 2.625
+915 915.047607421875
+01:26:38 shot keyboard
+OK keyboard
+01:26:42 shot dark
+OK dark
+Applications Memory Usage (in Kilobytes):
+Uptime: 334889 Realtime: 334889
+
+** MEMINFO in pid 7445 [dev.localassistant.mobile] **
+                   Pss  Private  Private     Swap      Rss     Heap     Heap     Heap
+                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free
+                ------   ------   ------   ------   ------   ------   ------   ------
+  Native Heap   126373   126340        0        0   129724   294648   289000     1724
+  Dalvik Heap     4361     4264        0        0    12224     8972     4486     4486
+ Dalvik Other     2641     2560        0        0     3316                           
+        Stack     2500     2500        0        0     2504                           
+       Ashmem      247      156        0        0      908                           
+    Other dev       22        0       20        0      340                           
+     .so mmap     1823      288       64        0    40488                           
+    .jar mmap     2050        0        8        0    39380                           
+    .apk mmap    68001     2448    49608        0   110084                           
+    .ttf mmap       76        0        0        0      416                           
+    .dex mmap       30        4        0        0      972                           
+    .oat mmap       84        0        0        0     1944                           
+    .art mmap     6226     5948        0        0    27068                           
+   Other mmap   263705      164   262704        0   266548                           
+      Unknown     7962     7960        0        0     8532                           
+        TOTAL   486101   152632   312404        0   644448   303620   293486     6210
+ 
+ App Summary
+                       Pss(KB)                        Rss(KB)
+                        ------                         ------
+           Java Heap:    10212                          39292
+         Native Heap:   126340                         129724
+                Code:    52424                         193456
+exit 0
